@@ -4022,3 +4022,95 @@ export async function resetRole(accessToken: string, id: string): Promise<RoleRo
   if (!res.ok) throw await roleFailure(res, "Could not reset the role.");
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Data export controls (see apps/tenancy/dataexport.py on the backend and YourDataPanel.tsx): who may take the
+// whole catalogue out, the log of exports, requests to the SAWIS team, and the bell notices for admins.
+// ---------------------------------------------------------------------------
+
+export interface ExportRequestRow {
+  id: string;
+  created_at: string;
+  kind: "export" | "setup";
+  kind_label: string;
+  by: string;
+  note: string;
+  status: "pending" | "preparing" | "sent";
+  status_label: string;
+  due_on: string;
+  team_note: string;
+}
+
+export interface ExportLogRow {
+  id: string;
+  when: string;
+  who: string;
+  kind: "full" | "team";
+  kind_label: string;
+  items: number;
+  recipes: number;
+}
+
+export interface DataExportState {
+  is_owner: boolean;
+  is_sawis_team: boolean;
+  owner_name: string | null;
+  can_full_export: boolean;
+  can_team_export: boolean;
+  reason: "ok" | "no_owner" | "not_owner" | "not_active";
+  message: string;
+  promise_days: number;
+  can_request: boolean;
+  requests: ExportRequestRow[];
+  // Only the owner and the SAWIS team see the log (null for everyone else).
+  log: ExportLogRow[] | null;
+}
+
+export interface AdminNotice {
+  id: string;
+  kind: string;
+  text: string;
+  created_at: string;
+}
+
+async function dataExportError(res: Response, fallback: string): Promise<Error> {
+  const body = await res.json().catch(() => null);
+  if (body && typeof body === "object") {
+    const messages = Object.values(body).map((v) => (Array.isArray(v) ? v.join(", ") : String(v)));
+    if (messages.length) return new Error(messages.join(" · "));
+  }
+  return new Error(fallback);
+}
+
+export async function fetchDataExport(accessToken: string): Promise<DataExportState> {
+  const res = await fetch(`${API_URL}/api/tenancy/data-export/`, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) throw await dataExportError(res, "Could not load your data settings.");
+  return res.json();
+}
+
+// The server's yes or no before the browser builds the full file. On yes it has already checked the password and
+// written the export log (and told the other admins), so call this only when the file is about to be made.
+export async function requestExportPermit(accessToken: string, password: string): Promise<void> {
+  const res = await fetch(`${API_URL}/api/tenancy/data-export/permit/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) throw await dataExportError(res, "You cannot export right now.");
+}
+
+export async function createExportRequest(accessToken: string, kind: "export" | "setup", note: string): Promise<ExportRequestRow> {
+  const res = await fetch(`${API_URL}/api/tenancy/data-export/requests/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ kind, note }),
+  });
+  if (!res.ok) throw await dataExportError(res, "Could not send the request.");
+  return res.json();
+}
+
+export async function fetchAdminNotices(accessToken: string): Promise<AdminNotice[]> {
+  const res = await fetch(`${API_URL}/api/tenancy/admin-notices/`, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) return [];
+  return res.json();
+}

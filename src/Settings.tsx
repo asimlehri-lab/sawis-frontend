@@ -31,8 +31,8 @@ import CategoryManagerModal from "./CategoryManagerModal";
 import MenuListImportModal from "./MenuListImportModal";
 import type { ParsedMenuRow } from "./MenuListImportModal";
 import SearchSelect from "./SearchSelect";
-import { downloadRecipeImportTemplate, resolveUsualSupplierLink } from "./recipeImportTemplate";
-import PasswordConfirmModal from "./PasswordConfirmModal";
+import { downloadBlankImportTemplate, resolveUsualSupplierLink } from "./recipeImportTemplate";
+import YourDataPanel from "./YourDataPanel";
 import { downloadSupplierListTemplate } from "./supplierListTemplate";
 // DAY_NAMES is exported from App.tsx, which imports Settings back -- same
 // established circular-import pattern already used by SupplierDeliveries.tsx
@@ -230,7 +230,7 @@ export default function Settings({ accessToken, items, recipes, allergens, locat
       {show("import") && (
       <div hidden={tab !== "import"}>
         <p className="muted" style={{ fontSize: 13, marginTop: 0, marginBottom: 16 }}>
-          Bulk-import a customer's existing menu and stock catalogue from a spreadsheet, instead of adding everything
+          Bulk-import your existing menu and stock catalogue from a spreadsheet, instead of adding everything
           one at a time — items and recipes both come from the same file.
         </p>
         <RecipeAndItemImportPanel
@@ -242,6 +242,8 @@ export default function Settings({ accessToken, items, recipes, allergens, locat
           onItemsChanged={onItemsChanged}
           onRecipesChanged={onRecipesChanged}
         />
+        <div style={{ height: 20 }} />
+        <YourDataPanel accessToken={accessToken} items={items} recipes={recipes} allergens={allergens} locations={locations} />
         <div style={{ height: 20 }} />
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Supplier price list template</h2>
@@ -1328,10 +1330,6 @@ function RecipeAndItemImportPanel({
   // it to -- shown as a note, never silently dropped.
   const [costsWithoutSupplier, setCostsWithoutSupplier] = useState(0);
   const [templateDownloading, setTemplateDownloading] = useState(false);
-  // Gates the template download behind a password re-confirmation (see
-  // PasswordConfirmModal) -- the template contains this org's full costed
-  // item/recipe catalogue, suppliers included.
-  const [confirmingTemplateDownload, setConfirmingTemplateDownload] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -2084,31 +2082,22 @@ function RecipeAndItemImportPanel({
             type="button"
             className="btn-ghost small"
             disabled={templateDownloading}
-            onClick={() => setConfirmingTemplateDownload(true)}
-          >
-            {templateDownloading ? "Preparing…" : "⇩ Download Excel template"}
-          </button>
-        </div>
-        <div className="vhint" style={{ marginTop: 6 }}>
-          Already lists your items and categories. The Read me tab inside explains each column.
-        </div>
-        {confirmingTemplateDownload && (
-          <PasswordConfirmModal
-            accessToken={accessToken}
-            title="Confirm your password"
-            description="This downloads your full recipe and item catalogue, including costs and suppliers. Re-enter your password to continue."
-            onConfirmed={async () => {
-              setConfirmingTemplateDownload(false);
+            onClick={async () => {
               setTemplateDownloading(true);
               try {
-                await downloadRecipeImportTemplate(items, recipes.filter((r) => !r.archived), location, allergens);
+                await downloadBlankImportTemplate(allergens);
               } finally {
                 setTemplateDownloading(false);
               }
             }}
-            onClose={() => setConfirmingTemplateDownload(false)}
-          />
-        )}
+          >
+            {templateDownloading ? "Preparing…" : "⇩ Download blank template"}
+          </button>
+        </div>
+        <div className="vhint" style={{ marginTop: 6 }}>
+          Column headings, drop-down lists and a Read me tab explaining each column. Nothing from your own catalogue is
+          in it. To get your whole catalogue out, or to have SAWIS set things up for you, see Your data below.
+        </div>
       </div>
 
       <div className="field" style={{ marginBottom: 14 }}>

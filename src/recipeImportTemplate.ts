@@ -176,16 +176,25 @@ function familyKey(e: RecipeEntry): string {
   return `${e.category}\u0000${e.base}`;
 }
 
-function buildReadMeSheet(wb: ExcelJS.Workbook) {
+function buildReadMeSheet(wb: ExcelJS.Workbook, blank = false) {
   const rm = wb.addWorksheet("Read me");
   rm.views = [{ showGridLines: false }];
   rm.getCell("B2").value = "SAWIS recipe & item import";
   rm.getCell("B2").font = { name: "Calibri", bold: true, size: 16, color: { argb: NAVY } };
-  rm.getCell("B3").value =
-    "Add new items and recipes -- or update ones you already have -- in one file, without retyping ingredients you've already got.";
+  rm.getCell("B3").value = blank
+    ? "Add your items and recipes in one file, without retyping an ingredient for every recipe."
+    : "Add new items and recipes -- or update ones you already have -- in one file, without retyping ingredients you've already got.";
   rm.getCell("B3").font = { name: "Calibri", size: 11, italic: true, color: { argb: "FF5A5546" } };
 
   const lines = [
+    ...(blank
+      ? [
+          "",
+          "This is a blank template: it lists no items or recipes of yours, so every row you add is new.",
+          "Fill it in, save it, and upload it in Settings > Import. (The \"existing\" rows described below only appear",
+          "in a file the SAWIS team prepares for you.)",
+        ]
+      : []),
     "",
     "This replaces the old separate \"Import items\" screen -- item rows now live on the",
     "Items tab in this same file, alongside your recipes.",
@@ -559,11 +568,12 @@ export async function buildRecipeImportWorkbook(
   items: CatalogItem[],
   recipes: Recipe[],
   location: string,
-  allergens: Allergen[]
+  allergens: Allergen[],
+  blank = false
 ): Promise<ExcelJS.Workbook> {
   const wb = new ExcelJS.Workbook();
   const entries = buildRecipeEntries(recipes);
-  buildReadMeSheet(wb);
+  buildReadMeSheet(wb, blank);
   const { lastItemRow } = buildItemsSheet(wb, items, location, allergens);
   const { lastRecipeRow } = buildRecipesSheet(wb, entries);
   buildRecipeIngredientsSheet(wb, entries, lastRecipeRow, lastItemRow, items);
@@ -578,13 +588,7 @@ export async function buildRecipeImportWorkbook(
 // replacement for that file's old static, pre-built RECIPE_TEMPLATE_XLSX_B64
 // blob, personalized to this org's actual current items/recipes instead of
 // shipping blank.
-export async function downloadRecipeImportTemplate(
-  items: CatalogItem[],
-  recipes: Recipe[],
-  location: string,
-  allergens: Allergen[]
-): Promise<void> {
-  const wb = await buildRecipeImportWorkbook(items, recipes, location, allergens);
+async function saveWorkbook(wb: ExcelJS.Workbook, filename: string): Promise<void> {
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -592,9 +596,29 @@ export async function downloadRecipeImportTemplate(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "recipe-and-item-import-template.xlsx";
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+// The filled-in workbook: every item and recipe of the business with costs and suppliers. Only reachable through
+// YourDataPanel (the owner's full export, or a SAWIS team login), after the server has permitted and logged it.
+export async function downloadRecipeImportTemplate(
+  items: CatalogItem[],
+  recipes: Recipe[],
+  location: string,
+  allergens: Allergen[],
+  filename = "recipe-and-item-import-template.xlsx"
+): Promise<void> {
+  const wb = await buildRecipeImportWorkbook(items, recipes, location, allergens);
+  await saveWorkbook(wb, filename);
+}
+
+// The blank template any Admin can download: headings, drop-down lists and the Read me tab, nothing from the
+// business's own catalogue (no items, recipes, prices or suppliers).
+export async function downloadBlankImportTemplate(allergens: Allergen[]): Promise<void> {
+  const wb = await buildRecipeImportWorkbook([], [], "", allergens, true);
+  await saveWorkbook(wb, "sawis-blank-import-template.xlsx");
 }

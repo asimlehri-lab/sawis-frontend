@@ -2428,6 +2428,7 @@ export default function App() {
                 suppliers={suppliers}
                 accessToken={accessToken}
                 canReorder={can(me, "reorder.use")}
+                isAdmin={can(me, "team.manage")}
                 onViewReorder={() => goToNav("End of day", { eodTab: "reorder" })}
                 onOpenPO={(id) => {
                   goToNav("Procurement");

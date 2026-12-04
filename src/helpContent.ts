@@ -108,7 +108,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         q: "Can I bulk-import items or recipes?",
-        a: "Yes — an Admin goes to Settings in the sidebar, opens the Import tab and finds the Import recipes & items card. Click ⇩ Download Excel template (it asks for your password first, because it holds your costs and suppliers) to get one workbook with three tabs: Items, Recipes and Recipe Ingredients, already filled with what you have so far. Add rows in the blank section under each tab, save it, and upload it back in the same card — new items are created first, then the recipes that use them. This is different from the ⇪ Import supplier list button on the Items page — see \"What's the difference between Import recipes & items and Import supplier list?\" under Settings if that's what you're looking for instead.",
+        a: "Yes — an Admin goes to Settings in the sidebar, opens the Import tab and finds the Import recipes & items card. Click ⇩ Download blank template to get one workbook with three tabs: Items, Recipes and Recipe Ingredients, with column headings and drop-down lists but none of your own items, recipes, prices or suppliers in it. Add your rows under each tab, save it, and upload it back in the same card — new items are created first, then the recipes that use them. Want the SAWIS team to do the first load for you? Press Ask SAWIS to set it up in the Your data card just below. This is different from the ⇪ Import supplier list button on the Items page — see \"What's the difference between Import recipes & items and Import supplier list?\" under Settings if that's what you're looking for instead.",
         fact: "💡 Every tab has filter arrows on its header row, so you can search a long catalogue in Excel before editing. The Items tab can also carry allergens (six dropdown columns) and a waste_pct target for brand-new items.",
       },
       {
@@ -176,7 +176,7 @@ export const HELP_TOPICS: HelpTopic[] = [
         id: "item-allergens",
         q: "How do I set an item's allergens?",
         a: "Go to Items, open the item and find the Allergens card. Under Contains, tap each allergen the item has; under May contain, tap anything it might pick up (a shared fryer, a “may contain nuts” label). Then press Confirm allergens — nothing is saved until you do. If the item has none, press Confirm: no allergens so it counts as checked. Admins, Managers and Finance can change allergens; Staff can read them.",
-        fact: "💡 Items can also be tagged in bulk: the Items tab of the Excel import template has six allergen dropdown columns (allergen_1 to allergen_6). Change them on an existing row and re-upload, and that item's tags are replaced and marked reviewed. Rows you leave alone change nothing.",
+        fact: "💡 Items can also be tagged in bulk: the Items tab of the Excel import template has six allergen dropdown columns (allergen_1 to allergen_6). Fill them on a new row, or ask SAWIS to change existing items in bulk for you, and the item's tags are replaced and marked reviewed. Rows you leave alone change nothing.",
       },
       {
         q: "What do “Not reviewed yet”, “Suggested automatically” and “Confirmed” mean?",
@@ -537,7 +537,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         q: "How do I enter a waste % (waste target) for an item?",
         a: "Go to Items, open the item, open its Stock tab and find the Waste card. Type your predicted spoilage in Target waste (%) and press Save. SAWIS then compares it with the item's actual waste — logged waste against sales usage over the last 90 days — and shows a gauge, a six-month trend and a tag: On track, Investigate (actual is at least two points over target), No target set or No data yet.",
-        fact: "💡 You can set targets in bulk with the waste_pct column on the Items tab of the Excel import template; change it on an existing row and re-upload to update that item. Actual waste needs some sales or waste logged before it shows a number.",
+        fact: "💡 You can set targets in bulk with the waste_pct column on the Items tab of the Excel import template; fill it on a new row, or ask SAWIS to update existing items in bulk for you. Actual waste needs some sales or waste logged before it shows a number.",
       },
       {
         q: "Why is there waste in the log that I didn't enter?",
@@ -636,7 +636,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     questions: [
       {
         q: "What can an Admin do that a Manager or Staff member can't?",
-        a: "Only Admins can open Settings, delete a draft purchase order, remove PO attachments, reset a teammate's password, and download the import template or export Reports as CSV (those two ask for their password each time). Managers and Finance run the day-to-day screens, including ordering, allergen confirmation and sections; Staff have a lighter view — see “What can staff see and do?”.",
+        a: "Only Admins can open Settings, delete a draft purchase order, remove PO attachments, reset a teammate's password, and export Reports as CSV (that asks for their password each time). Exporting the whole catalogue is for the business owner only; see “Can I export all my data?”. Managers and Finance run the day-to-day screens, including ordering, allergen confirmation and sections; Staff have a lighter view — see “What can staff see and do?”.",
       },
       {
         q: "How do I add a team member?",
@@ -742,11 +742,11 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         q: "Where do I download the import template?",
-        a: "Go to Settings, open the Import tab and find the Import recipes & items card — click ⇩ Download Excel template. SAWIS asks for your password first (every time), because the workbook contains your costs and suppliers. It opens with a Read me tab explaining each column.",
+        a: "Go to Settings, open the Import tab and find the Import recipes & items card — click ⇩ Download blank template. It is an empty workbook with column headings, drop-down lists and a Read me tab explaining each column. It holds nothing from your own catalogue, so any Admin can download it without a password. To get your own items, recipes and prices out in a file, see “Can I export all my data?”.",
       },
       {
         q: "Can I update categories, costs, VAT, par levels, waste % and allergens for existing items from the template?",
-        a: "Yes. Download the template, then on the Items tab change category, vat, par_level, cost, waste_pct or the allergen_1 to allergen_6 dropdowns on any grey \"existing\" row and upload the file again. Only rows you actually changed are updated. Cost is the price per base unit (per g, ml or piece) from the supplier on that row: only the price changes, the supplier's own unit and pack stay, and recipe costs follow. A supplier name plus a cost that the item doesn't have yet adds that supplier. Allergens replace the item's tags and mark it reviewed; leave all six blank to leave tags alone. VAT is the rate as a whole number (20 for 20%); open purchase-order lines without their own rate follow it, received deliveries keep theirs. Par level is for the location chosen on the import card. A category must already exist (pick it from the dropdown); an item with no VAT rate of its own then uses the new category's rate. Name, base unit and supplier cannot be changed from the file — do that on the item's own page. Rows you didn't touch change nothing.",
+        a: "Yes, in a file that already lists your items: Admins do not get that file themselves, so ask SAWIS (Settings → Import → Your data → Ask SAWIS for an export, or ask the SAWIS team to make the changes in bulk for you). In such a file, on the Items tab change category, vat, par_level, cost, waste_pct or the allergen_1 to allergen_6 dropdowns on any grey \"existing\" row and upload the file again. Only rows you actually changed are updated. Cost is the price per base unit (per g, ml or piece) from the supplier on that row: only the price changes, the supplier's own unit and pack stay, and recipe costs follow. A supplier name plus a cost that the item doesn't have yet adds that supplier. Allergens replace the item's tags and mark it reviewed; leave all six blank to leave tags alone. VAT is the rate as a whole number (20 for 20%); open purchase-order lines without their own rate follow it, received deliveries keep theirs. Par level is for the location chosen on the import card. A category must already exist (pick it from the dropdown); an item with no VAT rate of its own then uses the new category's rate. Name, base unit and supplier cannot be changed from the file — do that on the item's own page. Rows you didn't touch change nothing.",
       },
       {
         q: "What's the difference between the template import and \"Import menu list\"?",
@@ -774,7 +774,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         q: "Why does SAWIS ask for my password when I download something?",
-        a: "The import template and Reports' Export CSV contain your costs, prices and suppliers, so an Admin has to retype their password before each download. It asks every time on purpose, and nothing is downloaded if it's wrong.",
+        a: "Reports' Export CSV and PDF contain your costs, prices and suppliers, so an Admin has to retype their password before each download. It asks every time on purpose, and nothing is downloaded if it's wrong. Exporting your whole catalogue has its own rules: see “Can I export all my data?”.",
       },
     ],
   },
@@ -802,6 +802,12 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         q: "Where do I find things that were renamed?",
         a: "End of day → Overview is now Sales and Tasks is now Actions. The Recipes button 🖨 Allergen sheet is now 🖨 Print sheet. Items → Import items no longer exists: bulk imports for items and recipes are one workbook, in Settings → Import recipes & items.",
+      },
+      {
+        id: "export-all-data",
+        q: "Can I export all my data?",
+        a: "Yes. Your items, recipes, ingredients, amounts, allergens, suppliers and prices belong to your business. In Settings → Import, the Your data card has ⇩ Export my data: it gives the business owner one Excel file with all of it. SAWIS asks for the owner's password each time, writes the export in a log the owner can see, and tells the other Admins in their bell. Self-service export opens when your subscription is active; during a trial or the beta, and for any Admin who is not the owner, press Ask SAWIS for an export instead. The SAWIS team prepare the file and send it to you within 5 working days, free of charge. Reports have their own Export CSV and PDF buttons, which any Admin can use with their password. If no owner is shown, ask SAWIS to set one.",
+        fact: "💡 The Your data card also has Ask SAWIS to set it up: the SAWIS team can load your first menu, items and prices for you.",
       },
       {
         id: "install-app",

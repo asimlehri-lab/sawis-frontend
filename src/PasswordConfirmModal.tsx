@@ -17,12 +17,18 @@ export default function PasswordConfirmModal({
   description,
   onConfirmed,
   onClose,
+  check,
+  confirmLabel = "Confirm & download",
 }: {
   accessToken: string;
   title: string;
   description: string;
   onConfirmed: () => void;
   onClose: () => void;
+  // What proves the password. Defaults to a plain "is this really you" check; the data export passes the server's
+  // permission call instead, which checks the password itself and writes the export log.
+  check?: (password: string) => Promise<void>;
+  confirmLabel?: string;
 }) {
   const [password, setPassword] = useState("");
   const [checking, setChecking] = useState(false);
@@ -36,7 +42,7 @@ export default function PasswordConfirmModal({
     setChecking(true);
     setErr(null);
     try {
-      await verifyPassword(accessToken, password);
+      await (check ? check(password) : verifyPassword(accessToken, password));
       onConfirmed();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Incorrect password.");
@@ -69,7 +75,7 @@ export default function PasswordConfirmModal({
             Cancel
           </button>
           <button type="button" className="btn-primary" onClick={handleConfirm} disabled={checking}>
-            {checking ? "Checking…" : "Confirm & download"}
+            {checking ? "Checking…" : confirmLabel}
           </button>
         </div>
       </div>

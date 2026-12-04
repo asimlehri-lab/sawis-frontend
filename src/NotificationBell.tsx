@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchNotifications } from "./api";
-import type { AppNotification, StockStatus, Supplier } from "./api";
+import { fetchAdminNotices, fetchNotifications } from "./api";
+import type { AdminNotice, AppNotification, StockStatus, Supplier } from "./api";
 import NotificationCalendar from "./NotificationCalendar";
 
 // How far past/future of today a persisted Notification (Phase 3 — delivery
@@ -42,6 +42,8 @@ interface Props {
   // Reordering is a manager job -- staff still see the low-stock alert but
   // not the link into the order-creating Reorder tab.
   canReorder: boolean;
+  // Admins also see short notices about sensitive actions (for example a full data export), see fetchAdminNotices.
+  isAdmin?: boolean;
   onOpenPO: (id: string) => void;
   onOpenSupplier: (id: string) => void;
 }
@@ -103,12 +105,14 @@ export default function NotificationBell({
   accessToken,
   onViewReorder,
   canReorder,
+  isAdmin = false,
   onOpenPO,
   onOpenSupplier,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notices, setNotices] = useState<AdminNotice[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -130,6 +134,14 @@ export default function NotificationBell({
       .catch(() => {});
   }, [accessToken]);
 
+  // Notices for admins (the server leaves out the ones the person caused themselves, and old ones).
+  useEffect(() => {
+    if (!isAdmin) return;
+    fetchAdminNotices(accessToken)
+      .then(setNotices)
+      .catch(() => {});
+  }, [accessToken, isAdmin]);
+
   const checkingStock = stockStatus === null;
   const alerts: ReorderAlert[] = (stockStatus?.below_par ?? []).map((a) => ({
     key: a.id,
@@ -145,7 +157,7 @@ export default function NotificationBell({
     .filter((n) => daysFromToday(n.relevant_date) <= NOTIF_WINDOW_FUTURE_DAYS)
     .sort((a, b) => a.relevant_date.localeCompare(b.relevant_date));
 
-  const totalCount = alerts.length + scheduled.length;
+  const totalCount = alerts.length + scheduled.length + notices.length;
 
   const today = new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
@@ -221,6 +233,22 @@ export default function NotificationBell({
                       View reorder list →
                     </button>
                   )}
+                </>
+              )}
+
+              {notices.length > 0 && (
+                <>
+                  <div className="notif-section-label">Notices</div>
+                  <div className="notif-list">
+                    {notices.map((n) => (
+                      <div key={n.id} className="notif-item">
+                        <div>{n.text}</div>
+                        <span className="muted" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>
+                          {fmtRelativeDay(n.created_at.slice(0, 10))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </>
               )}
 
