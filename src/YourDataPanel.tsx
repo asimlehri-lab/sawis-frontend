@@ -1,9 +1,9 @@
 // Settings > Import > "Your data": who may take the whole catalogue out of SAWIS, and how.
 //
-// The business owner (set by the SAWIS team) can export the full catalogue once the subscription is active; a
-// SAWIS team login can download the filled template for set-up and bulk edits; every other Admin asks the SAWIS
-// team. Each export asks for the password again, is logged, and (for the owner's) tells the other admins in their
-// bell. The server decides all of this (apps/tenancy/dataexport.py); this screen only shows the answer.
+// Customers do not download the whole catalogue themselves: any Admin asks the SAWIS team (free, within a stated
+// number of working days), and the team follows up. A SAWIS team login can download the filled template for
+// set-up, bulk edits and to prepare a requested export; that asks for the password again and is logged. The server
+// decides all of this (apps/tenancy/dataexport.py); this screen only shows the answer.
 //
 // The Excel file itself is still built here in the browser, but only after the server has said yes and written
 // its log line (requestExportPermit).
@@ -122,7 +122,7 @@ export default function YourDataPanel({
 }) {
   const [state, setState] = useState<DataExportState | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<"full" | "team" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [asking, setAsking] = useState<"export" | "setup" | null>(null);
   const [busy, setBusy] = useState(false);
   const [location, setLocation] = useState(locations[0]?.id ?? "");
@@ -145,8 +145,8 @@ export default function YourDataPanel({
     load();
   }, [load]);
 
-  async function runExport(kind: "full" | "team") {
-    setConfirming(null);
+  async function runExport() {
+    setConfirming(false);
     setBusy(true);
     try {
       await downloadRecipeImportTemplate(
@@ -154,7 +154,7 @@ export default function YourDataPanel({
         recipes.filter((r) => !r.archived),
         location,
         allergens,
-        kind === "full" ? "sawis-full-export.xlsx" : "sawis-filled-template.xlsx",
+        "sawis-filled-template.xlsx",
       );
     } finally {
       setBusy(false);
@@ -185,13 +185,13 @@ export default function YourDataPanel({
     <div className="card">
       <h2 style={{ marginTop: 0 }}>Your data</h2>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        Your items, recipes, ingredients, amounts, allergens, suppliers and prices belong to your business. The business
-        owner can export them all as an Excel file. Anyone else who needs them asks the SAWIS team, who prepare them
-        within {state.promise_days} working days, free of charge. The SAWIS team can also load your first menu and
-        prices for you.
+        Your items, recipes, ingredients, amounts, allergens, suppliers and prices belong to your business. To get them
+        all at once as an Excel file, ask the SAWIS team: they prepare it within {state.promise_days} working days, free
+        of charge, and get in touch to see what you need. Your reports (Reports tab and the Procurement purchases
+        report) you can export yourself any time. The SAWIS team can also load your first menu and prices for you.
       </p>
 
-      {locations.length > 1 && (state.can_full_export || state.can_team_export) && (
+      {locations.length > 1 && state.can_team_export && (
         <div className="field" style={{ maxWidth: 280, marginBottom: 12 }}>
           <label>Location (for par levels in the file)</label>
           <select value={location} onChange={(e) => setLocation(e.target.value)}>
@@ -205,21 +205,13 @@ export default function YourDataPanel({
       )}
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <button
-          type="button"
-          className={state.can_full_export ? "btn-primary small" : "btn-ghost small"}
-          disabled={!state.can_full_export || busy}
-          onClick={() => setConfirming("full")}
-        >
-          {busy ? "Preparing…" : "⇩ Export my data"}
-        </button>
         {state.can_team_export && (
-          <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setConfirming("team")}>
-            ⇩ SAWIS team: filled template
+          <button type="button" className="btn-primary small" disabled={busy} onClick={() => setConfirming(true)}>
+            {busy ? "Preparing…" : "⇩ SAWIS team: filled template"}
           </button>
         )}
         {state.can_request && (
-          <button type="button" className="btn-ghost small" onClick={() => setAsking("export")} disabled={openRequests.some((r) => r.kind === "export")}>
+          <button type="button" className="btn-primary small" onClick={() => setAsking("export")} disabled={openRequests.some((r) => r.kind === "export")}>
             Ask SAWIS for an export
           </button>
         )}
@@ -229,15 +221,9 @@ export default function YourDataPanel({
           </button>
         )}
       </div>
-      {!state.can_full_export && state.message && (
+      {state.message && (
         <p className="vhint" style={{ marginTop: 8 }}>
           {state.message}
-          {state.reason === "not_owner" && state.owner_name ? ` The owner is ${state.owner_name}.` : ""}
-        </p>
-      )}
-      {state.can_full_export && (
-        <p className="vhint" style={{ marginTop: 8 }}>
-          It asks for your password. The other admins are told each time, and it is written in the log below.
         </p>
       )}
 
@@ -307,15 +293,11 @@ export default function YourDataPanel({
         <PasswordConfirmModal
           accessToken={accessToken}
           title="Confirm your password"
-          description={
-            confirming === "full"
-              ? "This downloads your full catalogue: recipes, ingredients, costs and suppliers. The other admins will be told."
-              : "This downloads the full filled-in template for this business. It is written in the export log."
-          }
+          description="This downloads the full filled-in template for this business. It is written in the export log."
           confirmLabel="Export"
           check={(password) => requestExportPermit(accessToken, password)}
-          onConfirmed={() => void runExport(confirming)}
-          onClose={() => setConfirming(null)}
+          onConfirmed={() => void runExport()}
+          onClose={() => setConfirming(false)}
         />
       )}
       {asking !== null && (

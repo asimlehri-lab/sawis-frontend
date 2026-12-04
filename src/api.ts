@@ -4052,12 +4052,9 @@ export interface ExportLogRow {
 }
 
 export interface DataExportState {
-  is_owner: boolean;
   is_sawis_team: boolean;
-  owner_name: string | null;
-  can_full_export: boolean;
+  // Only a SAWIS team login can download the whole catalogue; everyone else asks SAWIS.
   can_team_export: boolean;
-  reason: "ok" | "no_owner" | "not_owner" | "not_active";
   message: string;
   promise_days: number;
   can_request: boolean;

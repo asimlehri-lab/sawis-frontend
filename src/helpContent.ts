@@ -636,7 +636,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     questions: [
       {
         q: "What can an Admin do that a Manager or Staff member can't?",
-        a: "Only Admins can open Settings, delete a draft purchase order, remove PO attachments, reset a teammate's password, and export Reports as CSV (that asks for their password each time). Exporting the whole catalogue is for the business owner only; see “Can I export all my data?”. Managers and Finance run the day-to-day screens, including ordering, allergen confirmation and sections; Staff have a lighter view — see “What can staff see and do?”.",
+        a: "Only Admins can open Settings, delete a draft purchase order, remove PO attachments, reset a teammate's password, and export Reports as CSV (that asks for their password each time). Getting the whole catalogue out at once goes through the SAWIS team; see “Can I export all my data?”. Managers and Finance run the day-to-day screens, including ordering, allergen confirmation and sections; Staff have a lighter view — see “What can staff see and do?”.",
       },
       {
         q: "How do I add a team member?",
@@ -806,7 +806,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         id: "export-all-data",
         q: "Can I export all my data?",
-        a: "Yes. Your items, recipes, ingredients, amounts, allergens, suppliers and prices belong to your business. In Settings → Import, the Your data card has ⇩ Export my data: it gives the business owner one Excel file with all of it. SAWIS asks for the owner's password each time, writes the export in a log the owner can see, and tells the other Admins in their bell. Self-service export opens when your subscription is active; during a trial or the beta, and for any Admin who is not the owner, press Ask SAWIS for an export instead. The SAWIS team prepare the file and send it to you within 5 working days, free of charge. Reports have their own Export CSV and PDF buttons, which any Admin can use with their password. If no owner is shown, ask SAWIS to set one.",
+        a: "Yes, and it is free. Your items, recipes, ingredients, amounts, allergens, suppliers and prices belong to your business. To get all of them at once as an Excel file, an Admin opens Settings → Import, finds the Your data card and presses Ask SAWIS for an export. The SAWIS team prepare the file, send it to you within 5 working days and get in touch to see what you need. The other Admins are told in their bell that a request was made. Your everyday exports you can do yourself: Reports has Export CSV and PDF buttons, and Procurement has the purchases report for your accountant. If you only want to set up your menu faster, press Ask SAWIS to set it up and the team load your first items, recipes and prices for you.",
         fact: "💡 The Your data card also has Ask SAWIS to set it up: the SAWIS team can load your first menu, items and prices for you.",
       },
       {
