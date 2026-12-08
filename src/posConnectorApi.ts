@@ -1,6 +1,6 @@
-// SAWIS Connector (POS that keeps its sales on its own computer): the owner's
+// SAWIS Connector (POS that keeps its sales on its own computer): the Admin's
 // screen in Settings > Integrations. The backend does the real work; these
-// helpers just call /api/integrations/pos-connector/manage/. Owners only:
+// helpers just call /api/integrations/pos-connector/manage/. Admins only:
 // anyone else gets a 403, which the panel turns into "show nothing".
 import { API_URL } from "./api";
 
