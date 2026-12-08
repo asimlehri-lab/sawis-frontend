@@ -4,7 +4,7 @@ import { defaultCurrency, formatMoney } from "./api";
 import SearchSelect from "./SearchSelect";
 import { suggestDishes } from "./squareSuggest";
 import {
-  NotOwnerError,
+  NoAccessError,
   createPosFeed,
   fetchPosStatus,
   fetchPosUnmatched,
@@ -49,7 +49,7 @@ async function load(accessToken: string) {
   return { status, unmatched };
 }
 
-// Settings > Integrations > SAWIS Connector. Owners only: for anyone else the
+// Settings > Integrations > SAWIS Connector. Admins only (same permission as Square): for anyone else the
 // server says no and this panel draws nothing.
 export default function PosConnectorPanel({ accessToken, recipes, locations }: Props) {
   const [status, setStatus] = useState<PosStatus | null>(null);
@@ -82,7 +82,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
     try {
       apply(await load(accessToken));
     } catch (e) {
-      if (e instanceof NotOwnerError) setHidden(true);
+      if (e instanceof NoAccessError) setHidden(true);
       else setLoadError(LOAD_ERROR);
     }
   }, [accessToken, apply]);
@@ -95,7 +95,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       })
       .catch((e) => {
         if (cancelled) return;
-        if (e instanceof NotOwnerError) setHidden(true);
+        if (e instanceof NoAccessError) setHidden(true);
         else setLoadError(LOAD_ERROR);
       });
     return () => {

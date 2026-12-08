@@ -61,10 +61,10 @@ export interface PosMapResult {
   held_items: number;
 }
 
-// Thrown when the person is not the business owner, so the panel can hide itself.
-export class NotOwnerError extends Error {
+// Thrown when the person may not use this screen, so the panel can hide itself.
+export class NoAccessError extends Error {
   constructor() {
-    super("Only the business owner can manage the SAWIS Connector.");
+    super("Only an Admin can manage the SAWIS Connector.");
   }
 }
 
@@ -85,7 +85,7 @@ async function call<T>(
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 403) throw new NotOwnerError();
+  if (res.status === 403) throw new NoAccessError();
   if (!res.ok) {
     let msg = fallback;
     try {
