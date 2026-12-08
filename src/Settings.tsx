@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as XLSX from "xlsx";
 import HelpLink from "./HelpLink";
 import SquarePanel from "./SquarePanel";
+import PosConnectorPanel from "./PosConnectorPanel";
 import ConnectorPanel from "./ConnectorPanel";
 import RolesPanel from "./Roles";
 import type { SquareReturn } from "./squareApi";
@@ -261,6 +262,7 @@ export default function Settings({ accessToken, items, recipes, allergens, locat
       {show("integrations") && (
         <div hidden={tab !== "integrations"}>
           <SquarePanel accessToken={accessToken} recipes={recipes} locations={locations} squareReturn={squareReturn} />
+          <PosConnectorPanel accessToken={accessToken} recipes={recipes} locations={locations} />
         </div>
       )}
 
