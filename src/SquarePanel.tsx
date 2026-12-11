@@ -23,6 +23,7 @@ import {
   type SquareStatus,
   type SquareUnmatched,
 } from "./squareApi";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "./supportEmail";
 
 interface Props {
   accessToken: string;
@@ -254,7 +255,7 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
         ) : (
           <p className="lnote">
             Square is not set up on this server yet. Once the SAWIS team adds the Square keys to the server, the
-            Connect Square button will appear here.
+            Connect Square button will appear here. Questions? Email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
           </p>
         )}
       </div>

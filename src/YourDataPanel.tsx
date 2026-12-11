@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { createExportRequest, fetchDataExport, requestExportPermit } from "./api";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "./supportEmail";
 import type { Allergen, CatalogItem, DataExportState, ExportRequestRow, Location, Recipe } from "./api";
 import PasswordConfirmModal from "./PasswordConfirmModal";
 import { downloadRecipeImportTemplate } from "./recipeImportTemplate";
@@ -62,7 +63,8 @@ export function AskSawisModal({
         {sent ? (
           <>
             <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-              Sent. The SAWIS team has been told and will get back to you within {promiseDays} working days.
+              Sent. The SAWIS team has been told and will get back to you within {promiseDays} working days. Questions
+              in the meantime? Email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
             </p>
             <div className="modal-actions">
               <button type="button" className="btn-primary" onClick={onClose}>
@@ -189,6 +191,7 @@ export default function YourDataPanel({
         all at once as an Excel file, ask the SAWIS team: they prepare it within {state.promise_days} working days, free
         of charge, and get in touch to see what you need. Your reports (Reports tab and the Procurement purchases
         report) you can export yourself any time. The SAWIS team can also load your first menu and prices for you.
+        You can also write to <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
       </p>
 
       {locations.length > 1 && state.can_team_export && (

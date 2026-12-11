@@ -19,6 +19,7 @@ import {
   type PosStatus,
   type PosUnmatched,
 } from "./posConnectorApi";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "./supportEmail";
 
 interface Props {
   accessToken: string;
@@ -244,7 +245,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
         </div>
         <p className="lnote" style={{ margin: 0 }}>
           Paste it into the Connector on the POS computer. This key can only load sales into {feed.location_name}.
-          The SAWIS team will send you the Connector program.
+          The SAWIS team will send you the Connector program. Questions? Email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
         </p>
       </div>
     );
@@ -293,7 +294,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
             ) : (
               <>
                 <b>The Connector has gone quiet.</b> Last seen {fmtPosAgo(feed.last_seen_at)}. The POS computer may be off, or the
-                Connector may not be running. If you need help, ask the SAWIS team.
+                Connector may not be running. If you need help, email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
               </>
             )}
           </div>
@@ -457,7 +458,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       {noticeEl}
       <p className="sq-text">
         A small program at your restaurant sends the sales to SAWIS on the times you choose, so nobody uploads a file.
-        Create a key here, then the SAWIS team sends you the Connector program and helps you set it up.
+        Create a key here, then the SAWIS team sends you the Connector program and helps you set it up. Questions?
+        Email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
       </p>
       <div className="sq-btns">
         <label className="sq-hour">
