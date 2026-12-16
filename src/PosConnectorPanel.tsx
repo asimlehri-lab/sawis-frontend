@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Location, Recipe } from "./api";
 import { defaultCurrency, formatMoney } from "./api";
+import SalesLayoutCheck from "./SalesLayoutCheck";
 import SearchSelect from "./SearchSelect";
 import { suggestDishes } from "./squareSuggest";
 import {
   NoAccessError,
+  confirmPosLayout,
   createPosFeed,
+  fetchPosLayouts,
   fetchPosStatus,
   fetchPosUnmatched,
   fmtPosAgo,
@@ -13,9 +16,11 @@ import {
   mapPosItem,
   newPosKey,
   posSyncNow,
+  rejectPosLayout,
   savePosSettings,
   type PosFeed,
   type PosHealth,
+  type PosLayout,
   type PosStatus,
   type PosUnmatched,
 } from "./posConnectorApi";
@@ -47,7 +52,8 @@ function sameTimes(a: string[], b: string[]) {
 async function load(accessToken: string) {
   const status = await fetchPosStatus(accessToken);
   const unmatched = status.held_items > 0 ? await fetchPosUnmatched(accessToken) : [];
-  return { status, unmatched };
+  const layouts = status.layouts_to_check > 0 ? await fetchPosLayouts(accessToken) : [];
+  return { status, unmatched, layouts };
 }
 
 // Settings > Integrations > SAWIS Connector. Admins only (same permission as Square): for anyone else the
@@ -55,6 +61,7 @@ async function load(accessToken: string) {
 export default function PosConnectorPanel({ accessToken, recipes, locations }: Props) {
   const [status, setStatus] = useState<PosStatus | null>(null);
   const [unmatched, setUnmatched] = useState<PosUnmatched[]>([]);
+  const [layouts, setLayouts] = useState<PosLayout[]>([]);
   const [hidden, setHidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -73,9 +80,10 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   // What will be saved for an item: the person's own pick, else the best suggestion.
   const chosen = (u: PosUnmatched) => picks[u.item_key] ?? u.suggestion?.id ?? guessesFor(u.item_name)[0]?.id ?? "";
 
-  const apply = useCallback((r: { status: PosStatus; unmatched: PosUnmatched[] }) => {
+  const apply = useCallback((r: { status: PosStatus; unmatched: PosUnmatched[]; layouts: PosLayout[] }) => {
     setStatus(r.status);
     setUnmatched(r.unmatched);
+    setLayouts(r.layouts);
     setLoadError(null);
   }, []);
 
@@ -201,6 +209,26 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       await refresh();
     });
 
+  const confirmLayout = (l: PosLayout) =>
+    run(`layout-${l.id}-yes`, async () => {
+      const r = await confirmPosLayout(accessToken, l.id);
+      setNotice({
+        kind: "ok",
+        text:
+          r.released > 0
+            ? `Saved. SAWIS will read this kind of file straight away from now on. ${plural(r.released, "waiting file was", "waiting files were")} loaded.`
+            : "Saved. SAWIS will read this kind of file straight away from now on.",
+      });
+      await refresh();
+    });
+
+  const rejectLayout = (l: PosLayout) =>
+    run(`layout-${l.id}-no`, async () => {
+      await rejectPosLayout(accessToken, l.id);
+      setNotice({ kind: "ok", text: "Nothing was loaded. The SAWIS team will look at this file and set it up." });
+      await refresh();
+    });
+
   const acceptAll = () =>
     run("accept-all", async () => {
       let done = 0;
@@ -300,6 +328,12 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           </div>
         )}
         {feed.last_error && <div className="sq-notice bad">{feed.last_error}</div>}
+        {feed.held_files > 0 && (
+          <div className="sq-notice bad">
+            {plural(feed.held_files, "file is", "files are")} waiting for a check of how SAWIS reads it (see below). Nothing from{" "}
+            {feed.held_files === 1 ? "it" : "them"} is loaded yet.
+          </div>
+        )}
 
         <div className="sq-sec">
           <h3>When it sends</h3>
@@ -423,6 +457,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
                       <td data-label="Result">
                         {f.status === "loaded" && <span className="sq-pill good">Loaded</span>}
                         {f.status === "unchanged" && <span className="sq-pill good">Nothing new</span>}
+                        {f.status === "held" && <span className="sq-pill warn">Waiting for a check</span>}
                         {f.status === "error" && <span className="sq-pill warn" title={f.message}>Could not be read</span>}
                         {f.unmatched_items > 0 && <span className="sq-pill warn">{f.unmatched_items} to match</span>}
                       </td>
@@ -480,6 +515,17 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   return (
     <>
       <div style={{ height: 20 }} />
+      {layouts.map((l) => (
+        <div key={l.id} style={{ marginBottom: 20 }}>
+          <SalesLayoutCheck
+            layout={l}
+            money={(n) => formatMoney(n, currency)}
+            busy={busy === `layout-${l.id}-yes` ? "yes" : busy === `layout-${l.id}-no` ? "no" : null}
+            onYes={() => confirmLayout(l)}
+            onNo={() => rejectLayout(l)}
+          />
+        </div>
+      ))}
       {status.feeds.length === 0 && status.free_locations.length > 0 && setupCard(true)}
       {status.feeds.length === 0 && status.free_locations.length === 0 && (
         <div className="card sq-card"><p className="hint" style={{ margin: 0 }}>Add a location first, then set up the SAWIS Connector here.</p></div>

@@ -10,7 +10,7 @@ export interface PosFile {
   id: string;
   received_at: string;
   filename: string;
-  status: "loaded" | "unchanged" | "error";
+  status: "loaded" | "unchanged" | "error" | "held";
   lines: number;
   days_in_file: number;
   days_changed: number;
@@ -34,6 +34,7 @@ export interface PosFeed {
   last_seen_at: string | null;
   last_file_at: string | null;
   last_error: string;
+  held_files: number;
   last_file: PosFile | null;
   files: PosFile[];
 }
@@ -42,6 +43,36 @@ export interface PosStatus {
   feeds: PosFeed[];
   free_locations: { id: string; name: string }[];
   held_items: number;
+  layouts_to_check: number;
+}
+
+// A kind of sales file SAWIS has read (the AI picked the columns once) but nobody has confirmed yet.
+export interface PosLayoutColumn {
+  heading: string;
+  samples: string[];
+  role: string; // "" = not used (shown as Ignored)
+}
+
+export interface PosLayout {
+  id: string;
+  status: "proposed" | "needs_review";
+  source: "ai" | "reused" | "";
+  note: string;
+  file_columns: PosLayoutColumn[];
+  number_format: "eu" | "us" | "";
+  date_order: "dmy" | "mdy" | "ymd" | "";
+  preview: {
+    days?: number;
+    first_day?: string;
+    last_day?: string;
+    lines?: number;
+    returns?: number;
+    last_days?: { date: string; qty: string; amount: string }[];
+    top_items?: { name: string; qty: string }[];
+  };
+  held_files: number;
+  connections: string[];
+  received_at: string;
 }
 
 export interface PosUnmatched {
@@ -102,6 +133,14 @@ async function call<T>(
 }
 
 export const fetchPosStatus = (t: string) => call<PosStatus>(t, "GET", "/status/");
+
+export const fetchPosLayouts = (t: string) => call<PosLayout[]>(t, "GET", "/layouts/");
+
+export const confirmPosLayout = (t: string, layout: string) =>
+  call<{ released: number; layouts_to_check: number }>(t, "POST", "/layout-confirm/", { layout }, "Could not save that. Try again.");
+
+export const rejectPosLayout = (t: string, layout: string) =>
+  call<PosLayout>(t, "POST", "/layout-reject/", { layout }, "Could not save that. Try again.");
 
 export const fetchPosUnmatched = (t: string) => call<PosUnmatched[]>(t, "GET", "/unmatched/");
 
