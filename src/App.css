@@ -4146,6 +4146,10 @@ label.cn-consent input { width: auto; margin: 3px 0 0; padding: 0; flex: none; }
 /* SAWIS Connector panel (Settings > Integrations) */
 .pc-key-box { display: grid; gap: 10px; border: 1px dashed var(--brand); border-radius: 10px; padding: 12px; margin: 0 0 12px; }
 .pc-key { display: block; background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.pc-facts { display: grid; gap: 6px; margin: 12px 0 0; font-size: 14px; }
+.pc-facts > div { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.pc-facts dt { min-width: 110px; color: var(--muted); }
+.pc-facts dd { margin: 0; overflow-wrap: anywhere; }
 .pc-times { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
 .pc-time { display: inline-flex; align-items: center; gap: 6px; }
 .pc-time input[type="time"] { border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }

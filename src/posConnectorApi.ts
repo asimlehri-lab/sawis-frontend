@@ -10,7 +10,7 @@ export interface PosFile {
   id: string;
   received_at: string;
   filename: string;
-  status: "loaded" | "unchanged" | "error" | "held";
+  status: "loaded" | "unchanged" | "error" | "held" | "ignored";
   lines: number;
   days_in_file: number;
   days_changed: number;
@@ -27,6 +27,9 @@ export interface PosFeed {
   location_name: string | null;
   timezone: string;
   key_prefix: string;
+  kind: "connector" | "email";
+  address: string; // email inbox only: the private address
+  last_sender: string;
   active: boolean;
   health: PosHealth;
   times: string[];
@@ -44,6 +47,7 @@ export interface PosStatus {
   free_locations: { id: string; name: string }[];
   held_items: number;
   layouts_to_check: number;
+  inbox_available: boolean;
 }
 
 // A kind of sales file SAWIS has read (the AI picked the columns once) but nobody has confirmed yet.
@@ -133,6 +137,12 @@ async function call<T>(
 }
 
 export const fetchPosStatus = (t: string) => call<PosStatus>(t, "GET", "/status/");
+
+export const createPosInbox = (t: string, location: string) =>
+  call<{ feed: PosFeed }>(t, "POST", "/inbox-create/", { location }, "Could not create the inbox address.");
+
+export const newPosInboxAddress = (t: string, feed: string) =>
+  call<PosFeed>(t, "POST", "/inbox-new-address/", { feed }, "Could not create a new address.");
 
 export const fetchPosLayouts = (t: string) => call<PosLayout[]>(t, "GET", "/layouts/");
 

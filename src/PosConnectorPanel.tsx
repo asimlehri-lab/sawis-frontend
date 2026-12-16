@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Location, Recipe } from "./api";
 import { defaultCurrency, formatMoney } from "./api";
+import EmailInboxCard from "./EmailInboxCard";
 import SalesLayoutCheck from "./SalesLayoutCheck";
 import SearchSelect from "./SearchSelect";
 import { suggestDishes } from "./squareSuggest";
@@ -8,12 +9,14 @@ import {
   NoAccessError,
   confirmPosLayout,
   createPosFeed,
+  createPosInbox,
   fetchPosLayouts,
   fetchPosStatus,
   fetchPosUnmatched,
   fmtPosAgo,
   fmtPosWhen,
   mapPosItem,
+  newPosInboxAddress,
   newPosKey,
   posSyncNow,
   rejectPosLayout,
@@ -70,6 +73,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   const [revealed, setRevealed] = useState<{ feedId: string; key: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState<{ kind: "newkey" | "off"; feedId: string } | null>(null);
+  const [inboxLocation, setInboxLocation] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [newLocation, setNewLocation] = useState("");
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -209,6 +213,31 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       await refresh();
     });
 
+  const createInbox = () =>
+    run("inbox-create", async () => {
+      await createPosInbox(accessToken, inboxLocation || status?.free_locations[0]?.id || "");
+      setInboxLocation("");
+      setNotice({ kind: "ok", text: "Your private address is ready. Now set your POS to email its daily sales report to it." });
+      await refresh();
+    });
+
+  const setInboxActive = (feed: PosFeed, active: boolean) =>
+    run(`active-${feed.id}`, async () => {
+      await savePosSettings(accessToken, feed.id, { active });
+      setNotice({
+        kind: "ok",
+        text: active ? "The inbox is on again." : "The inbox is paused. Emails sent to it are ignored until you turn it on.",
+      });
+      await refresh();
+    });
+
+  const makeNewAddress = (feed: PosFeed) =>
+    run(`address-${feed.id}`, async () => {
+      await newPosInboxAddress(accessToken, feed.id);
+      setNotice({ kind: "ok", text: "New address made. Change it in your POS: the old address no longer works." });
+      await refresh();
+    });
+
   const confirmLayout = (l: PosLayout) =>
     run(`layout-${l.id}-yes`, async () => {
       const r = await confirmPosLayout(accessToken, l.id);
@@ -256,6 +285,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   }
   if (!status) return null;
 
+  const connectorFeeds = status.feeds.filter((f) => f.kind !== "email");
+  const inboxFeeds = status.feeds.filter((f) => f.kind === "email");
   const noticeEl = notice && <div className={`sq-notice ${notice.kind}`} role="status">{notice.text}</div>;
   const canMatchAll = unmatched.some((u) => chosen(u));
 
@@ -526,21 +557,66 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           />
         </div>
       ))}
-      {status.feeds.length === 0 && status.free_locations.length > 0 && setupCard(true)}
+      {connectorFeeds.length === 0 && status.free_locations.length > 0 && setupCard(true)}
       {status.feeds.length === 0 && status.free_locations.length === 0 && (
         <div className="card sq-card"><p className="hint" style={{ margin: 0 }}>Add a location first, then set up the SAWIS Connector here.</p></div>
       )}
-      {status.feeds.map((f, i) => (
+      {connectorFeeds.map((f, i) => (
         <div key={f.id}>
           {i > 0 && <div style={{ height: 20 }} />}
           {feedCard(f)}
         </div>
       ))}
-      {status.feeds.length > 0 && status.free_locations.length > 0 && (
+      {connectorFeeds.length > 0 && status.free_locations.length > 0 && (
         <>
           <div style={{ height: 20 }} />
           {setupCard(false)}
         </>
+      )}
+
+      {inboxFeeds.map((f) => (
+        <div key={f.id} style={{ marginTop: 20 }}>
+          <EmailInboxCard
+            feed={f}
+            busy={busy}
+            notice={noticeEl}
+            onPause={(active) => setInboxActive(f, active)}
+            onNewAddress={() => makeNewAddress(f)}
+          />
+        </div>
+      ))}
+      {status.inbox_available && status.free_locations.length > 0 && (
+        <div className="card sq-card" style={{ marginTop: 20 }}>
+          <div className="sq-head">
+            <div className="sq-who">
+              <span className="sq-logo" aria-hidden="true">✉</span>
+              <div>
+                <h2 style={{ margin: 0 }}>Email inbox</h2>
+                <p className="hint" style={{ margin: "2px 0 0" }}>
+                  Your POS emails its daily sales report to a private SAWIS address. SAWIS reads the attached file and loads the sales.
+                </p>
+              </div>
+            </div>
+            {inboxFeeds.length === 0 && <span className="sq-pill warn">Not set up</span>}
+          </div>
+          <div className="sq-btns">
+            <label className="sq-hour">
+              Which restaurant is this inbox for?{" "}
+              <select value={inboxLocation || status.free_locations[0]?.id || ""} onChange={(e) => setInboxLocation(e.target.value)} aria-label="Location for this inbox">
+                {status.free_locations.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="btn-primary" onClick={createInbox} disabled={busy === "inbox-create"}>
+              {busy === "inbox-create" ? "Creating…" : "Create inbox address"}
+            </button>
+          </div>
+          <p className="lnote" style={{ marginTop: 8 }}>
+            SAWIS makes a private address just for this restaurant. Nothing is sent to it until you set your POS to use it. You do not
+            need to tell SAWIS what the file looks like: it reads it itself and asks you to check it once.
+          </p>
+        </div>
       )}
 
       {unmatched.length > 0 && (
