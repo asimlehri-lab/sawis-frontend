@@ -6,24 +6,26 @@ const HEALTH: Record<PosHealth, { label: string; cls: string }> = {
   ok: { label: "Working", cls: "good" },
   waiting: { label: "Waiting for the first email", cls: "warn" },
   attention: { label: "Needs attention", cls: "warn" },
-  off: { label: "Paused", cls: "test" },
+  off: { label: "Turned off", cls: "test" },
 };
 
 interface Props {
   feed: PosFeed;
   busy: string | null;
   notice: React.ReactNode;
-  onPause: (active: boolean) => void;
+  onActive: (active: boolean) => void;
   onNewAddress: () => void;
 }
 
 // Settings > Integrations > Email inbox: the POS emails its daily sales report to a private SAWIS address, and SAWIS
 // loads the attached file. Only Admins see it (same permission as Square and the Connector).
-export default function EmailInboxCard({ feed, busy, notice, onPause, onNewAddress }: Props) {
+export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddress }: Props) {
   const [copied, setCopied] = useState(false);
   const [confirmNew, setConfirmNew] = useState(false);
   const h = HEALTH[feed.health];
   const last = feed.last_file;
+  const otherOn = !!feed.other_route?.active;
+  const off = !feed.active;
 
   const copy = async () => {
     try {
@@ -49,9 +51,21 @@ export default function EmailInboxCard({ feed, busy, notice, onPause, onNewAddre
 
       {notice}
 
+      {off && otherOn && (
+        <div className="sq-notice">
+          <b>The email inbox is turned off.</b> Emails sent to this address are ignored until you switch to this route.{" "}
+          {feed.location_name ?? "This location"} loads its sales from the SAWIS Connector now. The address and file history are kept.
+        </div>
+      )}
+      {off && !otherOn && (
+        <div className="sq-notice">
+          <b>The email inbox is turned off.</b> Emails sent to this address are ignored until you turn it on.
+        </div>
+      )}
+
       <div className="sq-sec" style={{ borderTop: 0, marginTop: 8, paddingTop: 0 }}>
         <h3>Your private address ({feed.location_name})</h3>
-        <div className="sq-btns">
+        <div className="sq-btns" style={off ? { opacity: 0.55 } : undefined}>
           <code className="pc-key" aria-label="Inbox address" style={{ flex: "1 1 auto" }}>{feed.address}</code>
           <button type="button" className="btn-ghost small" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
         </div>
@@ -69,7 +83,7 @@ export default function EmailInboxCard({ feed, busy, notice, onPause, onNewAddre
         </dl>
       </div>
 
-      {feed.health === "attention" && (
+      {feed.health === "attention" && feed.active && (
         <div className="sq-notice bad">
           {last && last.status === "error" ? (
             <><b>The last file could not be read</b> ({fmtPosWhen(last.received_at)}). {last.message} Nothing from it was loaded.</>
@@ -118,9 +132,16 @@ export default function EmailInboxCard({ feed, busy, notice, onPause, onNewAddre
 
       <div className="sq-btns" style={{ marginTop: 14 }}>
         {feed.active ? (
-          <button type="button" className="btn-ghost small" disabled={busy === `active-${feed.id}`} onClick={() => onPause(false)}>Pause inbox</button>
+          <button type="button" className="btn-ghost small" disabled={busy === `active-${feed.id}`} onClick={() => onActive(false)}>Turn off</button>
         ) : (
-          <button type="button" className="btn-primary small" disabled={busy === `active-${feed.id}`} onClick={() => onPause(true)}>Turn inbox on</button>
+          <button
+            type="button"
+            className={otherOn ? "btn-primary small" : "btn-ghost small"}
+            disabled={busy === `active-${feed.id}`}
+            onClick={() => onActive(true)}
+          >
+            {otherOn ? "Switch to this route" : "Turn on"}
+          </button>
         )}
         {confirmNew ? (
           <>
@@ -129,7 +150,7 @@ export default function EmailInboxCard({ feed, busy, notice, onPause, onNewAddre
             <button type="button" className="btn-ghost small" onClick={() => setConfirmNew(false)}>Cancel</button>
           </>
         ) : (
-          <button type="button" className="btn-ghost small" onClick={() => setConfirmNew(true)}>New address (the old one stops)</button>
+          <button type="button" className="btn-ghost small" disabled={off} onClick={() => setConfirmNew(true)}>New address (the old one stops)</button>
         )}
       </div>
       <p className="lnote" style={{ marginTop: 8 }}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Location, Recipe } from "./api";
 import { defaultCurrency, formatMoney } from "./api";
 import EmailInboxCard from "./EmailInboxCard";
@@ -6,6 +6,7 @@ import SalesLayoutCheck from "./SalesLayoutCheck";
 import SearchSelect from "./SearchSelect";
 import { suggestDishes } from "./squareSuggest";
 import {
+  NeedsSwitchError,
   NoAccessError,
   confirmPosLayout,
   createPosFeed,
@@ -21,6 +22,7 @@ import {
   posSyncNow,
   rejectPosLayout,
   savePosSettings,
+  suggestPosUnmatched,
   type PosFeed,
   type PosHealth,
   type PosLayout,
@@ -47,6 +49,8 @@ const HEALTH: Record<PosHealth, { label: string; cls: string }> = {
   attention: { label: "Needs attention", cls: "warn" },
   off: { label: "Turned off", cls: "test" },
 };
+
+const ROUTE_NAME = { connector: "SAWIS Connector", email: "email inbox" } as const;
 
 function sameTimes(a: string[], b: string[]) {
   return a.length === b.length && a.every((t, i) => t === b[i]);
@@ -77,12 +81,27 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [newLocation, setNewLocation] = useState("");
   const [picks, setPicks] = useState<Record<string, string>>({});
+  // Items the person marked "Not a dish" by tapping a suggestion (they still press the button to save it).
+  const [notDishMarks, setNotDishMarks] = useState<Record<string, boolean>>({});
+  // Turning a route on would turn the other one off: ask first.
+  const [switchAsk, setSwitchAsk] = useState<{ feed: PosFeed; other: { id: string; kind: "connector" | "email"; name: string } } | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const aiAsked = useRef<Set<string>>(new Set());
 
   const currency = defaultCurrency(locations);
   const dishes = recipes.filter((r) => r.kind === "dish" && !r.archived);
   const guessesFor = (name: string) => suggestDishes(name, dishes.map((d) => ({ id: d.id, name: d.name })));
   // What will be saved for an item: the person's own pick, else the best suggestion.
-  const chosen = (u: PosUnmatched) => picks[u.item_key] ?? u.suggestion?.id ?? guessesFor(u.item_name)[0]?.id ?? "";
+  // After SAWIS has read an item (u.ai is set) its answer replaces the spelling guess; before that, the spelling guess is used.
+  const aiSure = (u: PosUnmatched) => !!u.ai && u.ai.confidence === "high";
+  const chosen = (u: PosUnmatched) => {
+    if (picks[u.item_key] !== undefined) return picks[u.item_key];
+    if (u.ai) return aiSure(u) && u.ai.recipe ? u.ai.recipe.id : "";
+    return u.suggestion?.id ?? guessesFor(u.item_name)[0]?.id ?? "";
+  };
+  // "Not a dish" is pre-selected when SAWIS is sure, or when the person tapped the suggestion, unless they picked a dish.
+  const notDishChosen = (u: PosUnmatched) =>
+    picks[u.item_key] === undefined && (notDishMarks[u.item_key] === true || (aiSure(u) && !!u.ai?.not_dish && !u.ai?.recipe));
 
   const apply = useCallback((r: { status: PosStatus; unmatched: PosUnmatched[]; layouts: PosLayout[] }) => {
     setStatus(r.status);
@@ -116,6 +135,37 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
     };
   }, [accessToken, apply]);
 
+  // Ask SAWIS (the AI) once about till items it has not read yet. Quiet when it is off or capped: the spelling
+  // suggestions carry on.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!status?.ai_suggest.available) return;
+    const fresh = unmatched.filter((u) => !u.ai && !aiAsked.current.has(u.item_key));
+    if (fresh.length === 0) return;
+    fresh.forEach((u) => aiAsked.current.add(u.item_key));
+    setAiBusy(true);
+    suggestPosUnmatched(accessToken)
+      .then(async (r) => {
+        if (!r.asked) return;
+        const [st, list] = await Promise.all([fetchPosStatus(accessToken), fetchPosUnmatched(accessToken)]);
+        if (!mounted.current) return;
+        setStatus(st);
+        setUnmatched(list);
+      })
+      .catch(() => {
+        /* quiet: spelling suggestions stay */
+      })
+      .finally(() => {
+        if (mounted.current) setAiBusy(false);
+      });
+  }, [status, unmatched, accessToken]);
+
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
     try {
@@ -135,9 +185,15 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
 
   const create = () =>
     run("create", async () => {
-      const r = await createPosFeed(accessToken, newLocation || status?.free_locations[0]?.id || "");
+      const r = await createPosFeed(accessToken, newLocation || connectorLocs[0]?.id || "");
       reveal(r.feed.id, r.key);
       setNewLocation("");
+      if (r.started_off) {
+        setNotice({
+          kind: "ok",
+          text: `Key created. This Connector starts turned off because ${r.feed.location_name ?? "this location"} already loads its sales another way. Press “Switch to this route” when you want to use it.`,
+        });
+      }
       await refresh();
     });
 
@@ -171,14 +227,32 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       await refresh();
     });
 
-  const setActive = (feed: PosFeed, active: boolean) =>
+  // Turn a route off or on. Turning one on while the other route is on asks first (the server says 409).
+  const setActive = (feed: PosFeed, active: boolean, switchOthers = false) =>
     run(`active-${feed.id}`, async () => {
-      await savePosSettings(accessToken, feed.id, { active });
-      setConfirm(null);
-      setNotice({
-        kind: "ok",
-        text: active ? "The connection is on again." : "The connection is off. The Connector is refused until you turn it on.",
-      });
+      const name = feed.kind === "email" ? "inbox" : "connection";
+      try {
+        const r = await savePosSettings(accessToken, feed.id, switchOthers ? { active, switch: true } : { active });
+        setConfirm(null);
+        setSwitchAsk(null);
+        const loc = feed.location_name ?? "this location";
+        setNotice({
+          kind: "ok",
+          text: !active
+            ? feed.kind === "email"
+              ? "The inbox is off. Emails sent to it are ignored until you turn it on."
+              : "The connection is off. The Connector is refused until you turn it on."
+            : switchOthers || (r as PosFeed & { switched_off?: number }).switched_off
+              ? `${loc} now loads its sales from the ${ROUTE_NAME[feed.kind]}. Nothing was deleted: you can switch back at any time.`
+              : `The ${name} is on again.`,
+        });
+      } catch (e) {
+        if (e instanceof NeedsSwitchError) {
+          setSwitchAsk({ feed, other: e.other });
+          return;
+        }
+        throw e;
+      }
       await refresh();
     });
 
@@ -215,18 +289,13 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
 
   const createInbox = () =>
     run("inbox-create", async () => {
-      await createPosInbox(accessToken, inboxLocation || status?.free_locations[0]?.id || "");
+      const r = await createPosInbox(accessToken, inboxLocation || inboxLocs[0]?.id || "");
       setInboxLocation("");
-      setNotice({ kind: "ok", text: "Your private address is ready. Now set your POS to email its daily sales report to it." });
-      await refresh();
-    });
-
-  const setInboxActive = (feed: PosFeed, active: boolean) =>
-    run(`active-${feed.id}`, async () => {
-      await savePosSettings(accessToken, feed.id, { active });
       setNotice({
         kind: "ok",
-        text: active ? "The inbox is on again." : "The inbox is paused. Emails sent to it are ignored until you turn it on.",
+        text: r.started_off
+          ? `Your private address is ready, but the inbox starts turned off because ${r.feed.location_name ?? "this location"} already loads its sales another way. Press “Switch to this route” when you want to use it.`
+          : "Your private address is ready. Now set your POS to email its daily sales report to it.",
       });
       await refresh();
     });
@@ -258,13 +327,21 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       await refresh();
     });
 
+  // What "Accept the suggestions" saves for an item: the person's own choice, else only what SAWIS is sure about.
+  const planFor = (u: PosUnmatched): { recipe: string } | { ignore: true } | null => {
+    if (notDishChosen(u)) return { ignore: true };
+    const id = chosen(u);
+    return id ? { recipe: id } : null;
+  };
+  const acceptable = unmatched.filter((u) => planFor(u) !== null);
+
   const acceptAll = () =>
     run("accept-all", async () => {
       let done = 0;
-      for (const u of unmatched) {
-        const id = chosen(u);
-        if (!id) continue;
-        await mapPosItem(accessToken, u.item_key, { recipe: id });
+      for (const u of acceptable) {
+        const plan = planFor(u);
+        if (!plan) continue;
+        await mapPosItem(accessToken, u.item_key, plan);
         done += 1;
       }
       setNotice({
@@ -288,7 +365,21 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
   const connectorFeeds = status.feeds.filter((f) => f.kind !== "email");
   const inboxFeeds = status.feeds.filter((f) => f.kind === "email");
   const noticeEl = notice && <div className={`sq-notice ${notice.kind}`} role="status">{notice.text}</div>;
-  const canMatchAll = unmatched.some((u) => chosen(u));
+  const connectorLocs = status.locations.filter((l) => !l.routes.some((r) => r.kind === "connector"));
+  const inboxLocs = status.locations.filter((l) => !l.routes.some((r) => r.kind === "email"));
+  // A note under a location picker when that location already loads its sales another way.
+  const routeNote = (locId: string, wantKind: "connector" | "email") => {
+    const other = status.locations.find((l) => l.id === locId)?.routes.find((r) => r.kind !== wantKind);
+    if (!other) return null;
+    const loc = status.locations.find((l) => l.id === locId)?.name ?? "This restaurant";
+    return `${loc} already has the ${ROUTE_NAME[other.kind]}, which is ${other.active ? "on" : "off"}. ${
+      other.active ? `The new ${ROUTE_NAME[wantKind]} will start turned off, so nothing is loaded twice. Switch to it whenever you like.` : "Nothing is deleted when you switch between them."
+    }`;
+  };
+  const locLabel = (l: { name: string; routes: { kind: "connector" | "email" }[] }, wantKind: "connector" | "email") => {
+    const other = l.routes.find((r) => r.kind !== wantKind);
+    return other ? `${l.name} (has the ${ROUTE_NAME[other.kind]})` : l.name;
+  };
 
   const keyBox = (feed: PosFeed) =>
     revealed &&
@@ -334,6 +425,12 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
         {noticeEl}
         {keyBox(feed)}
 
+        {!feed.active && feed.other_route?.active && (
+          <div className="sq-notice">
+            <b>The Connector is turned off.</b> {feed.location_name ?? "This location"} loads its sales from the {ROUTE_NAME[feed.other_route.kind]} now.
+            Its key and file history are kept. Switch back whenever you like.
+          </div>
+        )}
         {feed.health === "ok" && last && (
           <div className="sq-notice ok">
             Last file {fmtPosWhen(feed.last_file_at)}: {plural(last.lines, "line", "lines")},{" "}
@@ -341,7 +438,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
             {last.unmatched_items > 0 && `, ${last.unmatched_items} to match`}.
           </div>
         )}
-        {feed.health === "waiting" && !revealed && (
+        {feed.health === "waiting" && feed.active && !revealed && (
           <p className="sq-text">Nothing has arrived yet. When the Connector sends its first file, it shows here.</p>
         )}
         {feed.health === "attention" && (
@@ -443,7 +540,12 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
             </>
           ) : (
             <>
-              <button type="button" className="btn-ghost small" onClick={() => setConfirm({ kind: "newkey", feedId: feed.id })}>
+              <button
+                type="button"
+                className="btn-ghost small"
+                disabled={!feed.active}
+                onClick={() => setConfirm({ kind: "newkey", feedId: feed.id })}
+              >
                 Create a new key
               </button>
               {feed.active ? (
@@ -451,8 +553,13 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
                   Turn off
                 </button>
               ) : (
-                <button type="button" className="btn-ghost small" onClick={() => setActive(feed, true)} disabled={busy === `active-${feed.id}`}>
-                  Turn on
+                <button
+                  type="button"
+                  className={feed.other_route?.active ? "btn-primary small" : "btn-ghost small"}
+                  onClick={() => setActive(feed, true)}
+                  disabled={busy === `active-${feed.id}`}
+                >
+                  {feed.other_route?.active ? "Switch to this route" : "Turn on"}
                 </button>
               )}
             </>
@@ -530,9 +637,9 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
       <div className="sq-btns">
         <label className="sq-hour">
           Location{" "}
-          <select value={newLocation || status.free_locations[0]?.id || ""} onChange={(e) => setNewLocation(e.target.value)} aria-label="Location for this connection">
-            {status.free_locations.map((l) => (
-              <option key={l.id} value={l.id}>{l.name}</option>
+          <select value={newLocation || connectorLocs[0]?.id || ""} onChange={(e) => setNewLocation(e.target.value)} aria-label="Location for this connection">
+            {connectorLocs.map((l) => (
+              <option key={l.id} value={l.id}>{locLabel(l, "connector")}</option>
             ))}
           </select>
         </label>
@@ -540,6 +647,9 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           {busy === "create" ? "Creating…" : "Create connection key"}
         </button>
       </div>
+      {routeNote(newLocation || connectorLocs[0]?.id || "", "connector") && (
+        <p className="lnote" style={{ marginTop: 8 }}>{routeNote(newLocation || connectorLocs[0]?.id || "", "connector")}</p>
+      )}
     </div>
   );
 
@@ -557,8 +667,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           />
         </div>
       ))}
-      {connectorFeeds.length === 0 && status.free_locations.length > 0 && setupCard(true)}
-      {status.feeds.length === 0 && status.free_locations.length === 0 && (
+      {connectorFeeds.length === 0 && connectorLocs.length > 0 && setupCard(true)}
+      {status.locations.length === 0 && (
         <div className="card sq-card"><p className="hint" style={{ margin: 0 }}>Add a location first, then set up the SAWIS Connector here.</p></div>
       )}
       {connectorFeeds.map((f, i) => (
@@ -567,7 +677,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           {feedCard(f)}
         </div>
       ))}
-      {connectorFeeds.length > 0 && status.free_locations.length > 0 && (
+      {connectorFeeds.length > 0 && connectorLocs.length > 0 && (
         <>
           <div style={{ height: 20 }} />
           {setupCard(false)}
@@ -580,12 +690,12 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
             feed={f}
             busy={busy}
             notice={noticeEl}
-            onPause={(active) => setInboxActive(f, active)}
+            onActive={(active) => setActive(f, active)}
             onNewAddress={() => makeNewAddress(f)}
           />
         </div>
       ))}
-      {status.inbox_available && status.free_locations.length > 0 && (
+      {status.inbox_available && inboxLocs.length > 0 && (
         <div className="card sq-card" style={{ marginTop: 20 }}>
           <div className="sq-head">
             <div className="sq-who">
@@ -602,9 +712,9 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           <div className="sq-btns">
             <label className="sq-hour">
               Which restaurant is this inbox for?{" "}
-              <select value={inboxLocation || status.free_locations[0]?.id || ""} onChange={(e) => setInboxLocation(e.target.value)} aria-label="Location for this inbox">
-                {status.free_locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
+              <select value={inboxLocation || inboxLocs[0]?.id || ""} onChange={(e) => setInboxLocation(e.target.value)} aria-label="Location for this inbox">
+                {inboxLocs.map((l) => (
+                  <option key={l.id} value={l.id}>{locLabel(l, "email")}</option>
                 ))}
               </select>
             </label>
@@ -612,6 +722,9 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
               {busy === "inbox-create" ? "Creating…" : "Create inbox address"}
             </button>
           </div>
+          {routeNote(inboxLocation || inboxLocs[0]?.id || "", "email") && (
+            <div className="sq-notice" style={{ marginTop: 8 }}>{routeNote(inboxLocation || inboxLocs[0]?.id || "", "email")}</div>
+          )}
           <p className="lnote" style={{ marginTop: 8 }}>
             SAWIS makes a private address just for this restaurant. Nothing is sent to it until you set your POS to use it. You do not
             need to tell SAWIS what the file looks like: it reads it itself and asks you to check it once.
@@ -625,24 +738,34 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
           <div className="card sq-card">
             <div className="sq-sec" style={{ borderTop: 0, marginTop: 0, paddingTop: 0 }}>
               <h3>
-                SAWIS Connector: items to match
+                Items to match
                 <span className="sq-count">{unmatched.length}</span>
               </h3>
               <p className="hint">
-                These till items do not match a dish yet, so their sales are held and no stock is taken for them. Pick the dish
-                once and SAWIS remembers it, adding the held sales straight away. Things like Pfand are not dishes: choose
-                &ldquo;Not a dish&rdquo;. Tip: enter the till ID in the dish&rsquo;s POS ID field and new items match by themselves.
+                These till items do not match a dish yet, so their sales are held and no stock is taken for them. Check each
+                one and press Match: SAWIS remembers it and adds the held sales straight away. Things like Pfand are not
+                dishes: choose &ldquo;Not a dish&rdquo;. Tip: enter the till ID in the dish&rsquo;s POS ID field and new items
+                match by themselves.
               </p>
+              {aiBusy && <p className="hint" role="status">SAWIS is reading the item names…</p>}
               <div className="sq-btns" style={{ margin: "8px 0" }}>
-                <button type="button" className="btn-primary small" onClick={acceptAll} disabled={!canMatchAll || busy === "accept-all"}>
-                  {busy === "accept-all" ? "Matching…" : "Accept all suggestions"}
+                <button type="button" className="btn-primary small" onClick={acceptAll} disabled={acceptable.length === 0 || busy === "accept-all"}>
+                  {busy === "accept-all"
+                    ? "Matching…"
+                    : acceptable.length > 0
+                      ? `Accept the ${acceptable.length} ${acceptable.length === 1 ? "suggestion" : "suggestions"}`
+                      : "Accept the suggestions"}
                 </button>
               </div>
               <ul className="sq-unmatched">
                 {unmatched.map((u) => {
                   const pick = chosen(u);
                   const own = picks[u.item_key] !== undefined;
-                  const guesses = guessesFor(u.item_name);
+                  const ai = u.ai;
+                  const sure = aiSure(u);
+                  const notDish = notDishChosen(u);
+                  const guesses = ai ? [] : guessesFor(u.item_name);
+                  const aiPick = pick && !own && sure && ai?.recipe ? ai : null;
                   return (
                     <li key={u.item_key}>
                       <div className="sq-u-info">
@@ -653,27 +776,74 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
                       </div>
                       <div className="sq-u-pick">
                         <SearchSelect
-                          value={pick}
-                          onChange={(v) => setPicks((p) => ({ ...p, [u.item_key]: v }))}
+                          value={notDish ? "" : pick}
+                          onChange={(v) => {
+                            setPicks((p) => ({ ...p, [u.item_key]: v }));
+                            setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
+                          }}
                           options={dishes.map((d) => ({ value: d.id, label: d.name }))}
                           placeholder="Choose a dish…"
                           aria-label={`Dish for ${u.item_name}`}
                         />
-                        {pick && !own && <span className="sq-pill test" style={{ marginLeft: 8 }}>Suggested</span>}
+                        {aiPick && !aiPick.reason && <span className="ai-tag" style={{ marginLeft: 8 }}>SAWIS suggests</span>}
+                        {pick && !own && !ai && <span className="sq-pill test" style={{ marginLeft: 8 }}>Suggested</span>}
                       </div>
                       <div className="sq-btns">
                         <button
                           type="button"
-                          className="mini"
-                          disabled={!pick || busy === `map-${u.item_key}`}
+                          className={`mini${!notDish && pick ? " ai-on" : ""}`}
+                          disabled={notDish || !pick || busy === `map-${u.item_key}`}
                           onClick={() => match(u, pick)}
                         >
                           Match
                         </button>
-                        <button type="button" className="mini" disabled={busy === `map-${u.item_key}`} onClick={() => ignore(u)}>
+                        <button
+                          type="button"
+                          className={`mini${notDish ? " ai-on" : ""}`}
+                          disabled={busy === `map-${u.item_key}`}
+                          onClick={() => ignore(u)}
+                        >
                           Not a dish
                         </button>
                       </div>
+                      {ai && sure && (ai.recipe || ai.not_dish) && ai.reason && !own && (
+                        <div className="sq-sugg">
+                          <span className="ai-tag">{ai.recipe ? "SAWIS suggests" : "SAWIS suggests: not a dish"}</span>
+                          <span className="ai-why">{ai.reason}</span>
+                        </div>
+                      )}
+                      {ai && !sure && (ai.recipe || ai.not_dish) && !own && (
+                        <div className="sq-sugg">
+                          <span className="ai-sugg">
+                            <span className="ai-tag">SAWIS is not sure</span>
+                            {ai.recipe ? (
+                              <button
+                                type="button"
+                                className={`sq-chip ai-chip ai-unsure${pick === ai.recipe.id ? " on" : ""}`}
+                                aria-pressed={pick === ai.recipe.id}
+                                title={ai.reason || undefined}
+                                onClick={() => setPicks((p) => ({ ...p, [u.item_key]: ai.recipe!.id }))}
+                              >
+                                {ai.recipe.name}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`sq-chip ai-chip ai-unsure${notDish ? " on" : ""}`}
+                                aria-pressed={notDish}
+                                title={ai.reason || undefined}
+                                onClick={() => setNotDishMarks((m) => ({ ...m, [u.item_key]: true }))}
+                              >
+                                Not a dish
+                              </button>
+                            )}
+                          </span>
+                          {ai.reason && <span className="ai-why">{ai.reason}</span>}
+                        </div>
+                      )}
+                      {ai && !ai.recipe && !ai.not_dish && !own && (
+                        <div className="sq-sugg"><span>SAWIS found no dish with a similar meaning. Pick one yourself, or choose &ldquo;Not a dish&rdquo;.</span></div>
+                      )}
                       {guesses.length > 0 && (
                         <div className="sq-sugg">
                           <span>Did you mean</span>
@@ -683,7 +853,10 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
                               type="button"
                               className={`sq-chip${pick === d.id ? " on" : ""}`}
                               aria-pressed={pick === d.id}
-                              onClick={() => setPicks((p) => ({ ...p, [u.item_key]: d.id }))}
+                              onClick={() => {
+                                setPicks((p) => ({ ...p, [u.item_key]: d.id }));
+                                setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
+                              }}
                             >
                               {d.name}
                             </button>
@@ -694,9 +867,40 @@ export default function PosConnectorPanel({ accessToken, recipes, locations }: P
                   );
                 })}
               </ul>
+              {status.ai_suggest.available && (
+                <p className="lnote">
+                  What goes to the AI provider: only the till item name and your dish names. No prices, sales figures, people or
+                  restaurant details. This month: {status.ai_suggest.used} of {status.ai_suggest.cap} items read.
+                  {status.ai_suggest.used >= status.ai_suggest.cap && " The limit is reached, so only spelling suggestions show until next month."}
+                </p>
+              )}
             </div>
           </div>
         </>
+      )}
+
+      {switchAsk && (
+        <div className="modal-backdrop" onClick={() => busy === null && setSwitchAsk(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Switch sales route" onClick={(e) => e.stopPropagation()}>
+            <h2>
+              {switchAsk.feed.kind === "email"
+                ? `Use the email inbox for ${switchAsk.feed.location_name ?? "this location"} instead of the Connector?`
+                : `Use the Connector for ${switchAsk.feed.location_name ?? "this location"} instead of the email inbox?`}
+            </h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+              {switchAsk.feed.kind === "email"
+                ? `${switchAsk.feed.location_name ?? "This location"} is loading its sales through the SAWIS Connector right now. SAWIS will turn that off and start reading the files emailed to the inbox.`
+                : `${switchAsk.feed.location_name ?? "This location"} is loading its sales from the email inbox right now. SAWIS will turn that off and start reading what the Connector sends.`}{" "}
+              Nothing is deleted, and you can switch back at any time.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-ghost" onClick={() => setSwitchAsk(null)} disabled={busy !== null}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={() => setActive(switchAsk.feed, true, true)} disabled={busy !== null}>
+                {switchAsk.feed.kind === "email" ? "Turn off the Connector and use the inbox" : "Turn off the inbox and use the Connector"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

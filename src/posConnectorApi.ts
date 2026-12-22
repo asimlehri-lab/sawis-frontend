@@ -40,11 +40,28 @@ export interface PosFeed {
   held_files: number;
   last_file: PosFile | null;
   files: PosFile[];
+  // Another way of sending sales for the same location (the Connector or the email inbox), if there is one.
+  other_route: { id: string; kind: "connector" | "email"; active: boolean } | null;
+}
+
+export interface PosRoute {
+  id: string;
+  kind: "connector" | "email";
+  name: string;
+  active: boolean;
+}
+
+export interface PosLocation {
+  id: string;
+  name: string;
+  routes: PosRoute[];
 }
 
 export interface PosStatus {
   feeds: PosFeed[];
   free_locations: { id: string; name: string }[];
+  locations: PosLocation[];
+  ai_suggest: { available: boolean; used: number; cap: number };
   held_items: number;
   layouts_to_check: number;
   inbox_available: boolean;
@@ -88,6 +105,13 @@ export interface PosUnmatched {
   first_date: string;
   last_date: string;
   suggestion: { id: string; name: string } | null;
+  // What the AI said about this item (null = not asked yet). Only the till item name was sent.
+  ai: {
+    recipe: { id: string; name: string } | null;
+    not_dish: boolean;
+    confidence: string;
+    reason: string;
+  } | null;
 }
 
 export interface PosMapResult {
@@ -100,6 +124,15 @@ export interface PosMapResult {
 export class NoAccessError extends Error {
   constructor() {
     super("Only an Admin can manage the SAWIS Connector.");
+  }
+}
+
+// Thrown when turning a route on would turn another one off: the person has to say yes first.
+export class NeedsSwitchError extends Error {
+  other: { id: string; kind: "connector" | "email"; name: string };
+  constructor(message: string, other: { id: string; kind: "connector" | "email"; name: string }) {
+    super(message);
+    this.other = other;
   }
 }
 
@@ -125,10 +158,14 @@ async function call<T>(
     let msg = fallback;
     try {
       const data = await res.json();
+      if (res.status === 409 && data?.needs_switch && data?.other) {
+        throw new NeedsSwitchError(typeof data.detail === "string" ? data.detail : msg, data.other);
+      }
       const m = data?.detail ?? (typeof data === "object" ? Object.values(data)[0] : null);
       if (typeof m === "string" && m) msg = m;
       else if (Array.isArray(m) && typeof m[0] === "string") msg = m[0];
-    } catch {
+    } catch (e) {
+      if (e instanceof NeedsSwitchError) throw e;
       /* not JSON: keep the fallback */
     }
     throw new Error(msg);
@@ -139,7 +176,7 @@ async function call<T>(
 export const fetchPosStatus = (t: string) => call<PosStatus>(t, "GET", "/status/");
 
 export const createPosInbox = (t: string, location: string) =>
-  call<{ feed: PosFeed }>(t, "POST", "/inbox-create/", { location }, "Could not create the inbox address.");
+  call<{ feed: PosFeed; started_off?: boolean }>(t, "POST", "/inbox-create/", { location }, "Could not create the inbox address.");
 
 export const newPosInboxAddress = (t: string, feed: string) =>
   call<PosFeed>(t, "POST", "/inbox-new-address/", { feed }, "Could not create a new address.");
@@ -155,16 +192,19 @@ export const rejectPosLayout = (t: string, layout: string) =>
 export const fetchPosUnmatched = (t: string) => call<PosUnmatched[]>(t, "GET", "/unmatched/");
 
 export const createPosFeed = (t: string, location: string) =>
-  call<{ key: string; feed: PosFeed }>(t, "POST", "/create/", { location }, "Could not create the connection key.");
+  call<{ key: string; feed: PosFeed; started_off?: boolean }>(t, "POST", "/create/", { location }, "Could not create the connection key.");
 
 export const newPosKey = (t: string, feed: string) =>
   call<{ key: string; feed: PosFeed }>(t, "POST", "/new-key/", { feed }, "Could not create a new key.");
 
-export const savePosSettings = (t: string, feed: string, patch: { times?: string[]; active?: boolean }) =>
+export const savePosSettings = (t: string, feed: string, patch: { times?: string[]; active?: boolean; switch?: boolean }) =>
   call<PosFeed>(t, "POST", "/settings/", { feed, ...patch }, "Could not save that change.");
 
 export const posSyncNow = (t: string, feed: string) =>
   call<PosFeed>(t, "POST", "/sync-now/", { feed }, "Could not ask the Connector to send.");
+
+export const suggestPosUnmatched = (t: string) =>
+  call<{ asked: number; available?: boolean; error?: boolean }>(t, "POST", "/unmatched-suggest/", {}, "Could not ask for suggestions.");
 
 export const mapPosItem = (t: string, itemKey: string, choice: { recipe: string } | { ignore: true }) =>
   call<PosMapResult>(t, "POST", "/map-item/", { item_key: itemKey, ...choice }, "Could not save that match.");
