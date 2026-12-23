@@ -18,11 +18,13 @@ interface Props {
   // A turned-off inbox shows only its head and the switch button until "Show details" is pressed.
   collapsed?: boolean;
   onToggle?: () => void;
+  // Shown inside the side panel: no card, no heading (the panel has its own), always open.
+  inPanel?: boolean;
 }
 
 // Settings > Integrations > Email inbox: the POS emails its daily sales report to a private SAWIS address, and SAWIS
 // loads the attached file. Only Admins see it (same permission as Square and the Connector).
-export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddress, collapsed = false, onToggle }: Props) {
+export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddress, collapsed = false, onToggle, inPanel = false }: Props) {
   const [copied, setCopied] = useState(false);
   const [confirmNew, setConfirmNew] = useState(false);
   const h = HEALTH[feed.health];
@@ -40,7 +42,8 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
   };
 
   return (
-    <div className={`card sq-card${feed.active ? " pc-live" : ""}`}>
+    <div className={inPanel ? "pc-panel-body" : `card sq-card${feed.active ? " pc-live" : ""}`}>
+      {!inPanel && (
       <div className="sq-head">
         <div className="sq-who">
           <span className="sq-logo" aria-hidden="true">✉</span>
@@ -63,6 +66,7 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
           )}
         </div>
       </div>
+      )}
 
       {notice}
 
@@ -78,7 +82,7 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
         </div>
       )}
 
-      {off && onToggle && (
+      {!inPanel && off && onToggle && (
         <button type="button" className="btn-ghost small" style={{ marginTop: 8 }} onClick={onToggle}>
           {collapsed ? "Show details" : "Hide details"}
         </button>

@@ -7,6 +7,7 @@ import { ALL_LOCATIONS } from "./locationScope";
 import { fetchSquareStatus, fmtSquareDate, type SquareStatus } from "./squareApi";
 import SalesLayoutCheck from "./SalesLayoutCheck";
 import SearchSelect from "./SearchSelect";
+import SidePanel from "./SidePanel";
 import { suggestDishes } from "./squareSuggest";
 import {
   NeedsSwitchError,
@@ -89,16 +90,15 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [square, setSquare] = useState<SquareStatus | null>(null);
   const [tab, setTab] = useState<string>(ALL_LOCATIONS);
-  const [squareOpen, setSquareOpen] = useState(squareOpenFirst);
-  const squareRef = useRef<HTMLDivElement | null>(null);
-  // The business-wide part lives on the All tab, so go there first.
-  const openSquare = () => {
-    setTab(ALL_LOCATIONS);
-    setSquareOpen(true);
-    window.setTimeout(() => squareRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
-  };
-  // Turned-off routes show only their head; this holds the ones the person opened.
-  const [openFeeds, setOpenFeeds] = useState<Record<string, boolean>>({});
+  // The side panel: one source's details, or the Square account (open straight away when the person has just come back
+  // from connecting Square).
+  const [panel, setPanel] = useState<{ kind: "connector" | "email" | "square"; feedId?: string } | null>(
+    squareOpenFirst ? { kind: "square" } : null,
+  );
+  const openSquare = () => setPanel({ kind: "square" });
+  // The page itself, or the Items to match screen.
+  const [page, setPage] = useState<"home" | "match">("home");
+  const [showAllRows, setShowAllRows] = useState(false);
   const [picks, setPicks] = useState<Record<string, string>>({});
   // Items the person marked "Not a dish" by tapping a suggestion (they still press the button to save it).
   const [notDishMarks, setNotDishMarks] = useState<Record<string, boolean>>({});
@@ -207,6 +207,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
     run(`create-${locationId}`, async () => {
       const r = await createPosFeed(accessToken, locationId);
       reveal(r.feed.id, r.key);
+      setPanel({ kind: "connector", feedId: r.feed.id });
       if (r.started_off) {
         setNotice({
           kind: "ok",
@@ -267,6 +268,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
         });
       } catch (e) {
         if (e instanceof NeedsSwitchError) {
+          setPanel(null);
           setSwitchAsk({ feed, other: e.other });
           return;
         }
@@ -400,40 +402,13 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
       </div>
     );
 
-  const feedCard = (feed: PosFeed) => {
-    const h = HEALTH[feed.health];
+  // Everything about one Connector: shown in the side panel.
+  const connectorDetails = (feed: PosFeed) => {
     const draft = drafts[feed.id] ?? feed.times;
     const dirty = !sameTimes(draft, feed.times);
     const last = feed.last_file;
-    const collapsed = !feed.active && !openFeeds[feed.id];
-    const otherOn = !!feed.other_route?.active;
     return (
-      <div className={`card sq-card${feed.active ? " pc-live" : ""}`} key={feed.id}>
-        <div className="sq-head">
-          <div className="sq-who">
-            <span className="sq-logo" aria-hidden="true">▣</span>
-            <div>
-              <h2 style={{ margin: 0 }}>SAWIS Connector · {feed.location_name ?? "No location"}</h2>
-              <p className="hint" style={{ margin: "2px 0 0" }}>
-                Key {feed.key_prefix}… · Connector last seen {fmtPosAgo(feed.last_seen_at)}
-              </p>
-            </div>
-          </div>
-          <div className="sq-btns">
-            <span className={`sq-pill ${h.cls}`}>{h.label}</span>
-            {collapsed && (
-              <button
-                type="button"
-                className={otherOn ? "btn-primary small" : "btn-ghost small"}
-                onClick={() => setActive(feed, true)}
-                disabled={busy === `active-${feed.id}`}
-              >
-                {otherOn ? "Switch to this route" : "Turn on"}
-              </button>
-            )}
-          </div>
-        </div>
-
+      <div className="pc-panel-body" key={feed.id}>
         {keyBox(feed)}
 
         {!feed.active && feed.other_route?.active && (
@@ -442,18 +417,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
             Its key and file history are kept. Switch back whenever you like.
           </div>
         )}
-        {!feed.active && (
-          <button
-            type="button"
-            className="btn-ghost small"
-            style={{ marginTop: 8 }}
-            onClick={() => setOpenFeeds((o) => ({ ...o, [feed.id]: !o[feed.id] }))}
-          >
-            {collapsed ? "Show details" : "Hide details"}
-          </button>
-        )}
-        {!collapsed && (
-          <>
+        <>
         {feed.health === "ok" && last && (
           <div className="sq-notice ok">
             Last file {fmtPosWhen(feed.last_file_at)}: {plural(last.lines, "line", "lines")},{" "}
@@ -633,8 +597,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
             hand or loaded from Square are never touched.
           </p>
         </div>
-          </>
-        )}
+        </>
       </div>
     );
   };
@@ -642,8 +605,6 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   // ---- sales routes per location ----
   const many = locations.length > 1;
   const curTab = many ? (locations.some((l) => l.id === tab) ? tab : ALL_LOCATIONS) : (locations[0]?.id ?? "");
-  // Items to match and the Square account belong to the whole business: they sit on the All tab (or the page itself with one location).
-  const showBusiness = !many || curTab === ALL_LOCATIONS;
 
   const squareLink = (locId: string) => square?.connection?.links.find((l) => l.location === locId) ?? null;
   const squareNeedsAttention = square?.connection?.status === "needs_reconnect";
@@ -712,139 +673,470 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
     );
   };
 
-  // A route that is not set up for this restaurant yet.
-  const stub = (kind: "connector" | "email", loc: Location, other: PosFeed | undefined) => {
-    const isEmail = kind === "email";
-    const key = isEmail ? `inbox-create-${loc.id}` : `create-${loc.id}`;
-    const otherOn = !!other?.active;
+  // ---- the new layout: one source in full, the other ways as short rows ----
+  const EMAIL_HEALTH: Record<PosHealth, { label: string; cls: string }> = {
+    ok: { label: "Working", cls: "good" },
+    waiting: { label: "Waiting for the first email", cls: "warn" },
+    attention: { label: "Needs attention", cls: "warn" },
+    off: { label: "Turned off", cls: "test" },
+  };
+
+  // The strip at the foot of a source card (and the card on the All tab): till items that wait for a dish.
+  const waitingStrip = () =>
+    unmatched.length > 0 && (
+      <div className="pc-wait">
+        <div>
+          <b>{plural(unmatched.length, "till item is", "till items are")} waiting to be matched</b>
+          <span>They were sold but SAWIS does not know which dish they are.</span>
+        </div>
+        <button type="button" className="btn-primary small" onClick={() => setPage("match")}>Go to Items to match</button>
+      </div>
+    );
+
+  const connectorCard = (feed: PosFeed, loc: Location) => {
+    const h = HEALTH[feed.health];
+    const last = feed.last_file;
     return (
-      <div className="card sq-card pc-stub" key={`${kind}-${loc.id}`}>
+      <div className="card sq-card pc-live" key={`connector-${feed.id}`}>
         <div className="sq-head">
           <div className="sq-who">
-            <span className="sq-logo" aria-hidden="true">{isEmail ? "✉" : "▣"}</span>
+            <span className="sq-logo" aria-hidden="true">▣</span>
             <div>
-              <h2 style={{ margin: 0 }}>{isEmail ? "Email inbox" : "SAWIS Connector"}</h2>
+              <h2 style={{ margin: 0 }}>SAWIS Connector</h2>
               <p className="hint" style={{ margin: "2px 0 0" }}>
-                {isEmail
-                  ? "Your POS emails its daily sales report to a private SAWIS address. SAWIS reads the attached file and loads the sales."
-                  : "A small program on the POS computer sends the sales on the times you choose. Nothing to upload."}
+                {loc.name} · Key {feed.key_prefix}… · Connector last seen {fmtPosAgo(feed.last_seen_at)}
               </p>
             </div>
           </div>
           <div className="sq-btns">
-            <span className="sq-pill test">Not set up</span>
+            <span className={`sq-pill ${h.cls}`}>{h.label}</span>
             <button
               type="button"
               className="btn-ghost small"
-              onClick={() => (isEmail ? createInbox(loc.id) : create(loc.id))}
-              disabled={busy === key}
+              onClick={() => syncNow(feed)}
+              disabled={feed.sync_requested || busy === `sync-${feed.id}`}
             >
-              {busy === key ? "Creating…" : isEmail ? "Create inbox address" : "Create connection key"}
+              {feed.sync_requested ? "Waiting…" : busy === `sync-${feed.id}` ? "Asking…" : "Sync now"}
             </button>
+            <button type="button" className="btn-primary small" onClick={() => setPanel({ kind: "connector", feedId: feed.id })}>Manage</button>
           </div>
         </div>
-        {otherOn && (
-          <div className="sq-notice">
-            If you set this up it starts turned off, because {loc.name} already loads its sales through the{" "}
-            {ROUTE_NAME[other!.kind]}. Nothing is counted twice, and you can switch whenever you like.
+        {feed.health === "ok" && last && (
+          <p className="pc-line">
+            Last file <b>{fmtPosWhen(feed.last_file_at)}</b> · {plural(last.lines, "line", "lines")} ·{" "}
+            {last.days_changed === 0 ? "nothing new" : `${plural(last.days_changed, "day", "days")} changed`}
+            {last.unmatched_items > 0 && ` · ${last.unmatched_items} to match`}
+          </p>
+        )}
+        {feed.health === "waiting" && <p className="pc-line">Nothing has arrived yet. When the Connector sends its first file, it shows here.</p>}
+        {feed.health === "attention" && (
+          <div className="sq-notice bad">
+            {last && last.status === "error" ? (
+              <>
+                <b>The last file could not be read</b> ({fmtPosWhen(last.received_at)}). {last.message} Nothing from it was loaded.
+              </>
+            ) : (
+              <>
+                <b>The Connector has gone quiet.</b> Last seen {fmtPosAgo(feed.last_seen_at)}. The POS computer may be off, or the
+                Connector may not be running. If you need help, email <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
+              </>
+            )}
           </div>
         )}
-        {!isEmail && !otherOn && (
-          <p className="lnote" style={{ marginTop: 8 }}>
-            Create a key here, then the SAWIS team sends you the Connector program and helps you set it up. Questions? Email{" "}
-            <a href={SUPPORT_MAILTO}>{SUPPORT_EMAIL}</a>.
-          </p>
+        {feed.last_error && <div className="sq-notice bad">{feed.last_error}</div>}
+        {feed.held_files > 0 && (
+          <div className="sq-notice bad">
+            {plural(feed.held_files, "file is", "files are")} waiting for a check of how SAWIS reads it (see the top of this page).
+            Nothing from {feed.held_files === 1 ? "it" : "them"} is loaded yet.
+          </div>
         )}
-        {isEmail && !otherOn && (
-          <p className="lnote" style={{ marginTop: 8 }}>
-            Nothing is sent to it until you set your POS to use it. You do not need to tell SAWIS what the file looks like: it reads
-            it itself and asks you to check it once.
-          </p>
-        )}
+        {waitingStrip()}
       </div>
     );
   };
 
-  const squareRoute = (loc: Location) => {
-    const link = squareLink(loc.id);
-    const connected = !!square?.connection;
-    const pill = connected && link
-      ? squareNeedsAttention
-        ? { label: "Needs attention", cls: "warn" }
-        : { label: "Loading sales", cls: "good" }
-      : { label: "Not set up", cls: "test" };
+  const emailCard = (feed: PosFeed, loc: Location) => {
+    const h = EMAIL_HEALTH[feed.health];
+    const last = feed.last_file;
     return (
-      <div className={`card sq-card${connected && link ? " pc-live" : " pc-stub"}`} key={`square-${loc.id}`}>
+      <div className="card sq-card pc-live" key={`email-${feed.id}`}>
         <div className="sq-head">
           <div className="sq-who">
-            <span className="sq-logo" aria-hidden="true">■</span>
+            <span className="sq-logo" aria-hidden="true">✉</span>
             <div>
-              <h2 style={{ margin: 0 }}>Square</h2>
-              <p className="hint" style={{ margin: "2px 0 0" }}>SAWIS pulls the day&rsquo;s sales straight from your Square account.</p>
+              <h2 style={{ margin: 0 }}>Email inbox</h2>
+              <p className="hint" style={{ margin: "2px 0 0", overflowWrap: "anywhere" }}>{loc.name} · {feed.address}</p>
             </div>
           </div>
-          <span className={`sq-pill ${pill.cls}`}>{pill.label}</span>
-        </div>
-        {connected && link ? (
-          <div className={`sq-notice ${squareNeedsAttention ? "bad" : "ok"}`}>
-            Square location {link.name} feeds {loc.name}. Pulled up to {fmtSquareDate(link.last_day_pulled)}.{" "}
-            <button type="button" className="btn-ghost small" onClick={openSquare}>Square settings</button>
+          <div className="sq-btns">
+            <span className={`sq-pill ${h.cls}`}>{h.label}</span>
+            <button type="button" className="btn-primary small" onClick={() => setPanel({ kind: "email", feedId: feed.id })}>Manage</button>
           </div>
-        ) : connected ? (
-          <p className="lnote" style={{ marginTop: 8 }}>
-            Square is connected for the business. To use it here, link one of its Square locations to {loc.name} in the Square
-            settings.{" "}
-            <button type="button" className="btn-ghost small" onClick={openSquare}>Open Square settings</button>
-          </p>
-        ) : (
-          <p className="lnote" style={{ marginTop: 8 }}>
-            Connect your Square account once for the whole business, then link its locations to your restaurants.{" "}
-            <button type="button" className="btn-ghost small" onClick={openSquare}>Open Square settings</button>
-          </p>
+        </div>
+        <p className="pc-line">
+          Last received <b>{feed.last_file_at ? `${fmtPosWhen(feed.last_file_at)} (${fmtPosAgo(feed.last_file_at)})` : "never"}</b>
+          {feed.health === "ok" && last && (
+            <> · {last.days_changed === 0 ? "nothing new" : `${plural(last.days_changed, "day", "days")} changed`}{last.unmatched_items > 0 && ` · ${last.unmatched_items} to match`}</>
+          )}
+        </p>
+        {feed.health === "waiting" && (
+          <p className="pc-line">Set your POS to email its daily sales report (a CSV or Excel file) to this address. Nothing is sent until you do.</p>
         )}
+        {feed.health === "attention" && (
+          <div className="sq-notice bad">
+            {last && last.status === "error" ? (
+              <><b>The last file could not be read</b> ({fmtPosWhen(last.received_at)}). {last.message} Nothing from it was loaded.</>
+            ) : (
+              <><b>No report has arrived for a few days.</b> Check that your POS is still set to send it to this address.</>
+            )}
+          </div>
+        )}
+        {feed.held_files > 0 && (
+          <div className="sq-notice bad">
+            {plural(feed.held_files, "file is", "files are")} waiting for a check of how SAWIS reads it (see the top of this page).
+            Nothing from {feed.held_files === 1 ? "it" : "them"} is loaded yet.
+          </div>
+        )}
+        {waitingStrip()}
       </div>
     );
   };
+
+  const squareCard = (loc: Location, link: NonNullable<ReturnType<typeof squareLink>>) => (
+    <div className="card sq-card pc-live" key={`square-${loc.id}`}>
+      <div className="sq-head">
+        <div className="sq-who">
+          <span className="sq-logo" aria-hidden="true">■</span>
+          <div>
+            <h2 style={{ margin: 0 }}>Square</h2>
+            <p className="hint" style={{ margin: "2px 0 0" }}>
+              {loc.name} · Square location “{link.name}”{square?.connection ? ` · ${square.connection.merchant_name}` : ""}
+            </p>
+          </div>
+        </div>
+        <div className="sq-btns">
+          <span className={`sq-pill ${squareNeedsAttention ? "warn" : "good"}`}>{squareNeedsAttention ? "Needs reconnecting" : "Working"}</span>
+          <button type="button" className="btn-primary small" onClick={openSquare}>Manage</button>
+        </div>
+      </div>
+      {squareNeedsAttention ? (
+        <div className="sq-notice bad">
+          <b>Square stopped answering SAWIS, so sales are paused.</b> Press Reconnect to sign in to Square again. Nothing already pulled is lost.{" "}
+          <button type="button" className="btn-ghost small" onClick={openSquare}>Reconnect Square</button>
+        </div>
+      ) : (
+        <p className="pc-line">Pulled up to <b>{fmtSquareDate(link.last_day_pulled)}</b>{link.start_date ? <> · from <b>{fmtSquareDate(link.start_date)}</b></> : null}</p>
+      )}
+      {waitingStrip()}
+    </div>
+  );
+
+  // One short line for a way of loading sales that is not on at this restaurant.
+  const row = (key: string, logo: string, name: string, desc: string, pill: { label: string; cls: string }, actions: ReactNode) => (
+    <div className="pc-row" key={key}>
+      <span className="sq-logo pc-row-logo" aria-hidden="true">{logo}</span>
+      <div className="pc-row-main">
+        <b>{name}</b>
+        <span>{desc}</span>
+      </div>
+      <span className={`sq-pill ${pill.cls} pc-row-pill`}>{pill.label}</span>
+      <div className="pc-row-act">{actions}</div>
+    </div>
+  );
 
   const locationBody = (loc: Location) => {
     const feeds = feedsAt(loc.id);
     const connector = feeds.find((f) => f.kind !== "email");
-    const inbox = feeds.find((f) => f.kind === "email");
+    const inbox = status.inbox_available ? feeds.find((f) => f.kind === "email") : undefined;
+    const link = squareLink(loc.id);
+    const squareOn = !!square?.connection && !!link;
+    const cards: ReactNode[] = [];
+    if (connector?.active) cards.push(connectorCard(connector, loc));
+    if (inbox?.active) cards.push(emailCard(inbox, loc));
+    if (squareOn && link) cards.push(squareCard(loc, link));
     const sm = summary(loc.id);
+    const anyOn = cards.length > 0;
+    const startsOff = anyOn ? ` It starts turned off because ${loc.name} already loads its sales another way.` : "";
+
+    const rows: ReactNode[] = [];
+    if (!connector) {
+      rows.push(
+        row("connector", "▣", "SAWIS Connector", `A small program on the POS computer sends the sales on the times you choose.${startsOff}`, { label: "Not set up", cls: "test" },
+          <button type="button" className="btn-primary small" onClick={() => create(loc.id)} disabled={busy === `create-${loc.id}`}>
+            {busy === `create-${loc.id}` ? "Creating…" : "Set up"}
+          </button>),
+      );
+    } else if (!connector.active) {
+      const otherOn = !!connector.other_route?.active;
+      rows.push(
+        row("connector", "▣", "SAWIS Connector", "Turned off. Its key and file history are kept.", { label: "Turned off", cls: "test" },
+          <>
+            <button type="button" className="btn-ghost small" onClick={() => setPanel({ kind: "connector", feedId: connector.id })}>Details</button>
+            <button type="button" className="btn-primary small" onClick={() => setActive(connector, true)} disabled={busy === `active-${connector.id}`}>
+              {otherOn ? "Switch to this route" : "Turn on"}
+            </button>
+          </>),
+      );
+    }
+    if (status.inbox_available) {
+      if (!inbox) {
+        rows.push(
+          row("email", "✉", "Email inbox", `Your POS emails its daily sales report to a private SAWIS address.${startsOff}`, { label: "Not set up", cls: "test" },
+            <button type="button" className="btn-primary small" onClick={() => createInbox(loc.id)} disabled={busy === `inbox-create-${loc.id}`}>
+              {busy === `inbox-create-${loc.id}` ? "Creating…" : "Set up"}
+            </button>),
+        );
+      } else if (!inbox.active) {
+        const otherOn = !!inbox.other_route?.active;
+        rows.push(
+          row("email", "✉", "Email inbox", "Turned off. The address and file history are kept.", { label: "Turned off", cls: "test" },
+            <>
+              <button type="button" className="btn-ghost small" onClick={() => setPanel({ kind: "email", feedId: inbox.id })}>Details</button>
+              <button type="button" className="btn-primary small" onClick={() => setActive(inbox, true)} disabled={busy === `active-${inbox.id}`}>
+                {otherOn ? "Switch to this route" : "Turn on"}
+              </button>
+            </>),
+        );
+      }
+    }
+    if (square && !squareOn) {
+      if (!square.connection) {
+        rows.push(
+          row("square", "■", "Square", "Pull each day's sales from your Square account.", { label: "Not connected", cls: "test" },
+            <button type="button" className="btn-primary small" onClick={openSquare}>Connect</button>),
+        );
+      } else {
+        rows.push(
+          row("square", "■", "Square", `${square.connection.merchant_name} is connected. Link one of its Square locations to ${loc.name} to use it.`,
+            squareNeedsAttention ? { label: "Needs reconnecting", cls: "warn" } : { label: "Connected", cls: "good" },
+            <button type="button" className="btn-primary small" onClick={openSquare}>Link {loc.name}</button>),
+        );
+      }
+    }
+    const fold = rows.length > 4 && !showAllRows;
     return (
       <>
-        {!sm.anySetUp && (
-          <div className="sq-notice">
-            <b>{loc.name} has no sales route yet.</b> Pick the way that suits its POS. You can add another later and switch between them.
-          </div>
-        )}
-        {many && unmatched.length > 0 && (
-          <div className="sq-notice bad" style={{ marginTop: !sm.anySetUp ? 12 : 0 }}>
-            {plural(unmatched.length, "till item is", "till items are")} waiting to be matched to a dish. They are matched once for the whole business.{" "}
-            <button type="button" className="btn-ghost small" onClick={() => setTab(ALL_LOCATIONS)}>Go to Items to match</button>
-          </div>
-        )}
         {noticeEl}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: noticeEl || !sm.anySetUp || (many && unmatched.length > 0) ? 12 : 0 }}>
-          {connector ? feedCard(connector) : stub("connector", loc, inbox)}
-          {status.inbox_available && (inbox ? (
-            <EmailInboxCard
-              feed={inbox}
-              busy={busy}
-              notice={null}
-              onActive={(active) => setActive(inbox, active)}
-              onNewAddress={() => makeNewAddress(inbox)}
-              collapsed={!inbox.active && !openFeeds[inbox.id]}
-              onToggle={() => setOpenFeeds((o) => ({ ...o, [inbox.id]: !o[inbox.id] }))}
-            />
-          ) : (
-            stub("email", loc, connector)
-          ))}
-          {square?.connection !== undefined && squareRoute(loc)}
+        <div className="pc-routes-head" style={{ marginTop: noticeEl ? 12 : 0 }}>
+          <h2>Loads sales from</h2>
+          <span>One source is on at a time, so nothing is counted twice</span>
+        </div>
+        {anyOn ? (
+          <div className="pc-stack">{cards}</div>
+        ) : (
+          <div className="pc-none">
+            <b>{sm.anySetUp ? `${loc.name} is not loading sales right now` : `${loc.name} has no sales source yet`}</b>
+            <p>{sm.anySetUp ? "Everything set up is turned off. Turn one of these on." : "Choose how its sales reach SAWIS. You can change it later, and only one is on at a time."}</p>
+          </div>
+        )}
+        {rows.length > 0 && (
+          <>
+            <div className="pc-routes-head" style={{ marginTop: 22 }}>
+              <h2>{anyOn ? "Other ways to load sales" : "Choose one"}</h2>
+              <span>{anyOn ? "Switching keeps the old one's history" : "Only one is on at a time"}</span>
+            </div>
+            <div className="card sq-card pc-rows">
+              {fold ? rows.slice(0, 3) : rows}
+              {fold && (
+                <button type="button" className="pc-more" onClick={() => setShowAllRows(true)}>Show {rows.length - 3} more ways</button>
+              )}
+            </div>
+          </>
+        )}
+      </>
+    );
+  };
+
+  // The All tab: the overview, the accounts that belong to the whole business, and the items waiting.
+  const accountsCard = () => {
+    if (!many || !square) return null;
+    const conn = square.connection;
+    const linked = conn ? conn.links.filter((l) => l.location).length : 0;
+    return (
+      <>
+        <div className="pc-routes-head" style={{ marginTop: 26 }}>
+          <h2>Connected accounts</h2>
+          <span>Set up once for the whole business</span>
+        </div>
+        <div className="card sq-card pc-rows">
+          {row(
+            "square-account",
+            "■",
+            "Square",
+            conn
+              ? `${conn.merchant_name} · ${linked} of ${conn.links.length} Square locations linked to a restaurant.`
+              : "One account for the whole business. Link its locations to your restaurants.",
+            conn ? (squareNeedsAttention ? { label: "Needs reconnecting", cls: "warn" } : { label: "Connected", cls: "good" }) : { label: "Not connected", cls: "test" },
+            <button type="button" className="btn-primary small" onClick={openSquare}>{conn ? "Manage" : "Connect"}</button>,
+          )}
         </div>
       </>
     );
   };
+
+  // Items to match has its own screen: a working list that deserves the whole width.
+  if (page === "match") {
+    return (
+      <>
+        <div style={{ height: 20 }} />
+        <p style={{ margin: "0 0 12px" }}>
+          <button type="button" className="btn-ghost small" onClick={() => setPage("home")}>← Back to Integrations</button>
+        </p>
+        {noticeEl}
+        <div style={{ height: noticeEl ? 12 : 0 }} />
+        {unmatched.length > 0 ? (
+    <div className="card sq-card">
+      <div className="sq-sec" style={{ borderTop: 0, marginTop: 0, paddingTop: 0 }}>
+        <h3>
+          Items to match
+          <span className="sq-count">{unmatched.length}</span>
+        </h3>
+        <p className="hint">
+          These till items do not match a dish yet, so their sales are held and no stock is taken for them. Check each
+          one and press Match: SAWIS remembers it and adds the held sales straight away. Things like Pfand are not
+          dishes: choose &ldquo;Not a dish&rdquo;. Tip: enter the till ID in the dish&rsquo;s POS ID field and new items
+          match by themselves.
+        </p>
+        {aiBusy && <p className="hint" role="status">SAWIS is reading the item names…</p>}
+        <div className="sq-btns" style={{ margin: "8px 0" }}>
+          <button type="button" className="btn-primary small" onClick={acceptAll} disabled={acceptable.length === 0 || busy === "accept-all"}>
+            {busy === "accept-all"
+              ? "Matching…"
+              : acceptable.length > 0
+                ? `Accept the ${acceptable.length} ${acceptable.length === 1 ? "suggestion" : "suggestions"}`
+                : "Accept the suggestions"}
+          </button>
+        </div>
+        <ul className="sq-unmatched">
+          {unmatched.map((u) => {
+            const pick = chosen(u);
+            const own = picks[u.item_key] !== undefined;
+            const ai = u.ai;
+            const sure = aiSure(u);
+            const notDish = notDishChosen(u);
+            const guesses = ai ? [] : guessesFor(u.item_name);
+            const aiPick = pick && !own && sure && ai?.recipe ? ai : null;
+            return (
+              <li key={u.item_key}>
+                <div className="sq-u-info">
+                  <b>{u.item_name}</b>
+                  <span>
+                    till ID {u.item_key} · {u.qty} sold · {formatMoney(Number(u.amount), currency)} · {plural(u.days, "day", "days")}
+                  </span>
+                </div>
+                <div className="sq-u-pick">
+                  <SearchSelect
+                    value={notDish ? "" : pick}
+                    onChange={(v) => {
+                      setPicks((p) => ({ ...p, [u.item_key]: v }));
+                      setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
+                    }}
+                    options={dishes.map((d) => ({ value: d.id, label: d.name }))}
+                    placeholder="Choose a dish…"
+                    aria-label={`Dish for ${u.item_name}`}
+                  />
+                  {aiPick && !aiPick.reason && <span className="ai-tag" style={{ marginLeft: 8 }}>SAWIS suggests</span>}
+                  {pick && !own && !ai && <span className="sq-pill test" style={{ marginLeft: 8 }}>Suggested</span>}
+                </div>
+                <div className="sq-btns">
+                  <button
+                    type="button"
+                    className={`mini${!notDish && pick ? " ai-on" : ""}`}
+                    disabled={notDish || !pick || busy === `map-${u.item_key}`}
+                    onClick={() => match(u, pick)}
+                  >
+                    Match
+                  </button>
+                  <button
+                    type="button"
+                    className={`mini${notDish ? " ai-on" : ""}`}
+                    disabled={busy === `map-${u.item_key}`}
+                    onClick={() => ignore(u)}
+                  >
+                    Not a dish
+                  </button>
+                </div>
+                {ai && sure && (ai.recipe || ai.not_dish) && ai.reason && !own && (
+                  <div className="sq-sugg">
+                    <span className="ai-tag">{ai.recipe ? "SAWIS suggests" : "SAWIS suggests: not a dish"}</span>
+                    <span className="ai-why">{ai.reason}</span>
+                  </div>
+                )}
+                {ai && !sure && (ai.recipe || ai.not_dish) && !own && (
+                  <div className="sq-sugg">
+                    <span className="ai-sugg">
+                      <span className="ai-tag">SAWIS is not sure</span>
+                      {ai.recipe ? (
+                        <button
+                          type="button"
+                          className={`sq-chip ai-chip ai-unsure${pick === ai.recipe.id ? " on" : ""}`}
+                          aria-pressed={pick === ai.recipe.id}
+                          title={ai.reason || undefined}
+                          onClick={() => setPicks((p) => ({ ...p, [u.item_key]: ai.recipe!.id }))}
+                        >
+                          {ai.recipe.name}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`sq-chip ai-chip ai-unsure${notDish ? " on" : ""}`}
+                          aria-pressed={notDish}
+                          title={ai.reason || undefined}
+                          onClick={() => setNotDishMarks((m) => ({ ...m, [u.item_key]: true }))}
+                        >
+                          Not a dish
+                        </button>
+                      )}
+                    </span>
+                    {ai.reason && <span className="ai-why">{ai.reason}</span>}
+                  </div>
+                )}
+                {ai && !ai.recipe && !ai.not_dish && !own && (
+                  <div className="sq-sugg"><span>SAWIS found no dish with a similar meaning. Pick one yourself, or choose &ldquo;Not a dish&rdquo;.</span></div>
+                )}
+                {guesses.length > 0 && (
+                  <div className="sq-sugg">
+                    <span>Did you mean</span>
+                    {guesses.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        className={`sq-chip${pick === d.id ? " on" : ""}`}
+                        aria-pressed={pick === d.id}
+                        onClick={() => {
+                          setPicks((p) => ({ ...p, [u.item_key]: d.id }));
+                          setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
+                        }}
+                      >
+                        {d.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {status.ai_suggest.available && (
+          <p className="lnote">
+            What goes to the AI provider: only the till item name and your dish names. No prices, sales figures, people or
+            restaurant details. This month: {status.ai_suggest.used} of {status.ai_suggest.cap} items read.
+            {status.ai_suggest.used >= status.ai_suggest.cap && " The limit is reached, so only spelling suggestions show until next month."}
+          </p>
+        )}
+      </div>
+    </div>
+        ) : (
+          <div className="card sq-card">
+            <h2 style={{ margin: 0 }}>Everything is matched</h2>
+            <p className="hint" style={{ margin: "6px 0 0" }}>New till items that SAWIS does not know will wait here.</p>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const panelFeed = panel?.feedId ? status.feeds.find((f) => f.id === panel.feedId) ?? null : null;
 
   return (
     <>
@@ -862,8 +1154,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
       ))}
 
       <div className="pc-routes-head">
-        <h2>Sales routes</h2>
-        {many && <span>One route is on per restaurant, so nothing is counted twice</span>}
+        <h2>Sales sources</h2>
+        <span>How each restaurant&rsquo;s sales reach SAWIS</span>
       </div>
       {locations.length === 0 ? (
         <div className="card sq-card"><p className="hint" style={{ margin: 0 }}>Add a location first, then set up how its sales arrive here.</p></div>
@@ -874,6 +1166,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
             <>
               {noticeEl}
               <div style={{ marginTop: noticeEl ? 12 : 0 }}>{overview()}</div>
+              {accountsCard()}
+              {unmatched.length > 0 && <div className="card sq-card pc-wait-card">{waitingStrip()}</div>}
             </>
           ) : (
             locationBody(locations.find((l) => l.id === curTab) ?? locations[0])
@@ -881,192 +1175,43 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
         </>
       )}
 
-      {showBusiness && (
-        <>
-      <div className="pc-routes-head" style={{ marginTop: 28 }}>
-        <h2>For the whole business</h2>
-        <span>The same for every location</span>
-      </div>
-
-      {unmatched.length > 0 && (
-        <>
-          <div style={{ height: 20 }} />
-          <div className="card sq-card">
-            <div className="sq-sec" style={{ borderTop: 0, marginTop: 0, paddingTop: 0 }}>
-              <h3>
-                Items to match
-                <span className="sq-count">{unmatched.length}</span>
-              </h3>
-              <p className="hint">
-                These till items do not match a dish yet, so their sales are held and no stock is taken for them. Check each
-                one and press Match: SAWIS remembers it and adds the held sales straight away. Things like Pfand are not
-                dishes: choose &ldquo;Not a dish&rdquo;. Tip: enter the till ID in the dish&rsquo;s POS ID field and new items
-                match by themselves.
-              </p>
-              {aiBusy && <p className="hint" role="status">SAWIS is reading the item names…</p>}
-              <div className="sq-btns" style={{ margin: "8px 0" }}>
-                <button type="button" className="btn-primary small" onClick={acceptAll} disabled={acceptable.length === 0 || busy === "accept-all"}>
-                  {busy === "accept-all"
-                    ? "Matching…"
-                    : acceptable.length > 0
-                      ? `Accept the ${acceptable.length} ${acceptable.length === 1 ? "suggestion" : "suggestions"}`
-                      : "Accept the suggestions"}
-                </button>
-              </div>
-              <ul className="sq-unmatched">
-                {unmatched.map((u) => {
-                  const pick = chosen(u);
-                  const own = picks[u.item_key] !== undefined;
-                  const ai = u.ai;
-                  const sure = aiSure(u);
-                  const notDish = notDishChosen(u);
-                  const guesses = ai ? [] : guessesFor(u.item_name);
-                  const aiPick = pick && !own && sure && ai?.recipe ? ai : null;
-                  return (
-                    <li key={u.item_key}>
-                      <div className="sq-u-info">
-                        <b>{u.item_name}</b>
-                        <span>
-                          till ID {u.item_key} · {u.qty} sold · {formatMoney(Number(u.amount), currency)} · {plural(u.days, "day", "days")}
-                        </span>
-                      </div>
-                      <div className="sq-u-pick">
-                        <SearchSelect
-                          value={notDish ? "" : pick}
-                          onChange={(v) => {
-                            setPicks((p) => ({ ...p, [u.item_key]: v }));
-                            setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
-                          }}
-                          options={dishes.map((d) => ({ value: d.id, label: d.name }))}
-                          placeholder="Choose a dish…"
-                          aria-label={`Dish for ${u.item_name}`}
-                        />
-                        {aiPick && !aiPick.reason && <span className="ai-tag" style={{ marginLeft: 8 }}>SAWIS suggests</span>}
-                        {pick && !own && !ai && <span className="sq-pill test" style={{ marginLeft: 8 }}>Suggested</span>}
-                      </div>
-                      <div className="sq-btns">
-                        <button
-                          type="button"
-                          className={`mini${!notDish && pick ? " ai-on" : ""}`}
-                          disabled={notDish || !pick || busy === `map-${u.item_key}`}
-                          onClick={() => match(u, pick)}
-                        >
-                          Match
-                        </button>
-                        <button
-                          type="button"
-                          className={`mini${notDish ? " ai-on" : ""}`}
-                          disabled={busy === `map-${u.item_key}`}
-                          onClick={() => ignore(u)}
-                        >
-                          Not a dish
-                        </button>
-                      </div>
-                      {ai && sure && (ai.recipe || ai.not_dish) && ai.reason && !own && (
-                        <div className="sq-sugg">
-                          <span className="ai-tag">{ai.recipe ? "SAWIS suggests" : "SAWIS suggests: not a dish"}</span>
-                          <span className="ai-why">{ai.reason}</span>
-                        </div>
-                      )}
-                      {ai && !sure && (ai.recipe || ai.not_dish) && !own && (
-                        <div className="sq-sugg">
-                          <span className="ai-sugg">
-                            <span className="ai-tag">SAWIS is not sure</span>
-                            {ai.recipe ? (
-                              <button
-                                type="button"
-                                className={`sq-chip ai-chip ai-unsure${pick === ai.recipe.id ? " on" : ""}`}
-                                aria-pressed={pick === ai.recipe.id}
-                                title={ai.reason || undefined}
-                                onClick={() => setPicks((p) => ({ ...p, [u.item_key]: ai.recipe!.id }))}
-                              >
-                                {ai.recipe.name}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`sq-chip ai-chip ai-unsure${notDish ? " on" : ""}`}
-                                aria-pressed={notDish}
-                                title={ai.reason || undefined}
-                                onClick={() => setNotDishMarks((m) => ({ ...m, [u.item_key]: true }))}
-                              >
-                                Not a dish
-                              </button>
-                            )}
-                          </span>
-                          {ai.reason && <span className="ai-why">{ai.reason}</span>}
-                        </div>
-                      )}
-                      {ai && !ai.recipe && !ai.not_dish && !own && (
-                        <div className="sq-sugg"><span>SAWIS found no dish with a similar meaning. Pick one yourself, or choose &ldquo;Not a dish&rdquo;.</span></div>
-                      )}
-                      {guesses.length > 0 && (
-                        <div className="sq-sugg">
-                          <span>Did you mean</span>
-                          {guesses.map((d) => (
-                            <button
-                              key={d.id}
-                              type="button"
-                              className={`sq-chip${pick === d.id ? " on" : ""}`}
-                              aria-pressed={pick === d.id}
-                              onClick={() => {
-                                setPicks((p) => ({ ...p, [u.item_key]: d.id }));
-                                setNotDishMarks((m) => ({ ...m, [u.item_key]: false }));
-                              }}
-                            >
-                              {d.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              {status.ai_suggest.available && (
-                <p className="lnote">
-                  What goes to the AI provider: only the till item name and your dish names. No prices, sales figures, people or
-                  restaurant details. This month: {status.ai_suggest.used} of {status.ai_suggest.cap} items read.
-                  {status.ai_suggest.used >= status.ai_suggest.cap && " The limit is reached, so only spelling suggestions show until next month."}
-                </p>
-              )}
-            </div>
-          </div>
-        </>
-      )}
-
+      <SidePanel
+        open={panel?.kind === "connector" && !!panelFeed}
+        title={`SAWIS Connector${panelFeed?.location_name ? ` · ${panelFeed.location_name}` : ""}`}
+        subtitle={panelFeed ? `Key ${panelFeed.key_prefix}… · Connector last seen ${fmtPosAgo(panelFeed.last_seen_at)}` : undefined}
+        onClose={() => setPanel(null)}
+      >
+        {noticeEl}
+        {panelFeed && connectorDetails(panelFeed)}
+      </SidePanel>
+      <SidePanel
+        open={panel?.kind === "email" && !!panelFeed}
+        title={`Email inbox${panelFeed?.location_name ? ` · ${panelFeed.location_name}` : ""}`}
+        subtitle="Your POS emails its daily sales report here. Nothing to install."
+        onClose={() => setPanel(null)}
+      >
+        {noticeEl}
+        {panelFeed && panelFeed.kind === "email" && (
+          <EmailInboxCard
+            feed={panelFeed}
+            busy={busy}
+            notice={null}
+            onActive={(active) => setActive(panelFeed, active)}
+            onNewAddress={() => makeNewAddress(panelFeed)}
+            inPanel
+          />
+        )}
+      </SidePanel>
       {squareSlot && (
-        <div ref={squareRef} style={{ marginTop: unmatched.length > 0 ? 20 : 0 }}>
-          <div className="card sq-card">
-            <div className="sq-head">
-              <div className="sq-who">
-                <span className="sq-logo" aria-hidden="true">■</span>
-                <div>
-                  <h2 style={{ margin: 0 }}>Square account{square?.connection ? ` · ${square.connection.merchant_name}` : ""}</h2>
-                  <p className="hint" style={{ margin: "2px 0 0" }}>
-                    Connected once for the whole business. Which Square location feeds which restaurant is set in here too.
-                  </p>
-                </div>
-              </div>
-              <div className="sq-btns">
-                {square?.connection ? (
-                  <span className={`sq-pill ${square.connection.status === "needs_reconnect" ? "warn" : "good"}`}>
-                    {square.connection.status === "needs_reconnect" ? "Needs reconnecting" : "Connected"}
-                  </span>
-                ) : (
-                  square && <span className="sq-pill test">Not connected</span>
-                )}
-                <button type="button" className="btn-ghost small" aria-expanded={squareOpen} onClick={() => setSquareOpen((o) => !o)}>
-                  {squareOpen ? "Hide settings" : "Show settings"}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div hidden={!squareOpen} style={{ marginTop: 16 }}>{squareSlot}</div>
-        </div>
-      )}
-
-        </>
+        <SidePanel
+          open={panel?.kind === "square"}
+          keepMounted
+          title="Square account"
+          subtitle="Connected once for the whole business. Which Square location feeds which restaurant is set in here too."
+          onClose={() => setPanel(null)}
+        >
+          {squareSlot}
+        </SidePanel>
       )}
 
       {switchAsk && (
