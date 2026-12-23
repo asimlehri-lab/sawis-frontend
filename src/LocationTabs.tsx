@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Location } from "./api";
 import { ALL_LOCATIONS } from "./locationScope";
 
@@ -31,11 +31,31 @@ interface Props {
   allowAll?: boolean;
   // Locations that need a look: shown with a small orange dot on their tab.
   attention?: string[];
+  // Locations to mark with a blue dot (for example "Stock count open"), and the words for it.
+  marked?: string[];
+  markLabel?: string;
 }
 
-export default function LocationTabs({ locations, value, onChange, allowAll, attention }: Props) {
+export default function LocationTabs({ locations, value, onChange, allowAll, attention, marked, markLabel = "Marked" }: Props) {
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const first = useRef(true);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  // Tabs still hidden past either edge of the row: a soft fade shows there, so it is clear the row swipes.
+  const [more, setMore] = useState({ left: false, right: false });
+
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const update = () =>
+      setMore({ left: bar.scrollLeft > 4, right: bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4 });
+    update();
+    bar.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      bar.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [locations, allowAll, value]);
 
   useEffect(() => {
     if (first.current) {
@@ -70,7 +90,8 @@ export default function LocationTabs({ locations, value, onChange, allowAll, att
   }
 
   return (
-    <div className="lbar" role="tablist" aria-label="Location" onKeyDown={onKey}>
+    <div className={`lwrap${more.left ? " more-l" : ""}${more.right ? " more-r" : ""}`}>
+    <div className="lbar" role="tablist" aria-label="Location" onKeyDown={onKey} ref={barRef}>
       {allowAll && (
         <button
           type="button"
@@ -99,8 +120,10 @@ export default function LocationTabs({ locations, value, onChange, allowAll, att
           <Pin />
           {l.name}
           {attention?.includes(l.id) && <span className="ltab-dot" role="img" aria-label="Needs attention" title="Needs attention" />}
+          {marked?.includes(l.id) && <span className="ltab-dot mark" role="img" aria-label={markLabel} title={markLabel} />}
         </button>
       ))}
+    </div>
     </div>
   );
 }

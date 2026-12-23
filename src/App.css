@@ -3506,6 +3506,17 @@ button.rp-gcard:hover { border-color: var(--muted); }
 .ltab.on svg { opacity: 1; }
 .ltab.all { font-weight: 700; }
 .ltab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--caution); flex: none; }
+.ltab-dot.mark { background: var(--brand); }
+.lwrap { position: relative; }
+.lwrap .lbar { margin-bottom: 14px; }
+.lwrap::before, .lwrap::after { content: ""; position: absolute; top: 0; bottom: 15px; width: 34px; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 1; }
+.lwrap::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
+.lwrap::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
+.lwrap.more-l::before, .lwrap.more-r::after { opacity: 1; }
+@media (max-width: 640px) {
+  .ltab { padding: 12px 10px 11px; gap: 5px; font-size: 13.5px; }
+  .ltab svg { display: none; }
+}
 .lwhere { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; font-size: 14px; padding: 2px 0 12px; }
 .lwhere svg { color: var(--brand); }
 .lpick { border: 1px dashed var(--border); border-radius: 12px; padding: 22px 18px; text-align: center; color: var(--muted); font-size: 13.5px; }

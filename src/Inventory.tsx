@@ -4,6 +4,7 @@ import { useAiMatches } from "./useAiMatches";
 import { effectiveCost } from "./costing";
 import Loader from "./Loader";
 import FilterBar from "./FilterBar";
+import LocationTabs from "./LocationTabs";
 import type { FilterFacet, FilterValues } from "./FilterBar";
 import {
   createCountAssignment,
@@ -369,35 +370,23 @@ export default function Inventory({
 
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 10 }}>
-        <div className="rtabs">
+      {locations.length > 0 && (
+        <LocationTabs
+          locations={locations}
+          value={activeLocation}
+          onChange={setActiveLocation}
+          marked={(stockCounts ?? []).filter((c) => c.status === "open").map((c) => c.location)}
+          markLabel="Stock count open"
+        />
+      )}
+      <div style={{ marginBottom: 16 }}>
+        <div className="rtabs" style={{ marginBottom: 0 }}>
           {tabs.map((t) => (
             <button key={t} className={`rtab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
               {t === "live" ? "Live stock" : t === "count" ? "Count sheets" : "Manage sections"}
             </button>
           ))}
         </div>
-        {locations.length > 0 && (
-          <select
-            value={activeLocation}
-            onChange={(e) => setActiveLocation(e.target.value)}
-            style={{
-              fontFamily: "inherit",
-              fontSize: 13,
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: "8px 10px",
-              background: "var(--surface)",
-              color: "var(--ink)",
-            }}
-          >
-            {locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       {!locations.length && <p className="muted">No locations yet — add one before using Inventory.</p>}
