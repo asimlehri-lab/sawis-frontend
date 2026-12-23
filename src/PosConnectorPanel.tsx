@@ -91,9 +91,11 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   const [tab, setTab] = useState<string>(ALL_LOCATIONS);
   const [squareOpen, setSquareOpen] = useState(squareOpenFirst);
   const squareRef = useRef<HTMLDivElement | null>(null);
+  // The business-wide part lives on the All tab, so go there first.
   const openSquare = () => {
+    setTab(ALL_LOCATIONS);
     setSquareOpen(true);
-    window.setTimeout(() => squareRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    window.setTimeout(() => squareRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   };
   // Turned-off routes show only their head; this holds the ones the person opened.
   const [openFeeds, setOpenFeeds] = useState<Record<string, boolean>>({});
@@ -640,6 +642,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   // ---- sales routes per location ----
   const many = locations.length > 1;
   const curTab = many ? (locations.some((l) => l.id === tab) ? tab : ALL_LOCATIONS) : (locations[0]?.id ?? "");
+  // Items to match and the Square account belong to the whole business: they sit on the All tab (or the page itself with one location).
+  const showBusiness = !many || curTab === ALL_LOCATIONS;
 
   const squareLink = (locId: string) => square?.connection?.links.find((l) => l.location === locId) ?? null;
   const squareNeedsAttention = square?.connection?.status === "needs_reconnect";
@@ -814,8 +818,14 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
             <b>{loc.name} has no sales route yet.</b> Pick the way that suits its POS. You can add another later and switch between them.
           </div>
         )}
+        {many && unmatched.length > 0 && (
+          <div className="sq-notice bad" style={{ marginTop: !sm.anySetUp ? 12 : 0 }}>
+            {plural(unmatched.length, "till item is", "till items are")} waiting to be matched to a dish. They are matched once for the whole business.{" "}
+            <button type="button" className="btn-ghost small" onClick={() => setTab(ALL_LOCATIONS)}>Go to Items to match</button>
+          </div>
+        )}
         {noticeEl}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: noticeEl || !sm.anySetUp ? 12 : 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: noticeEl || !sm.anySetUp || (many && unmatched.length > 0) ? 12 : 0 }}>
           {connector ? feedCard(connector) : stub("connector", loc, inbox)}
           {status.inbox_available && (inbox ? (
             <EmailInboxCard
@@ -871,6 +881,8 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
         </>
       )}
 
+      {showBusiness && (
+        <>
       <div className="pc-routes-head" style={{ marginTop: 28 }}>
         <h2>For the whole business</h2>
         <span>The same for every location</span>
@@ -1052,6 +1064,9 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
           </div>
           <div hidden={!squareOpen} style={{ marginTop: 16 }}>{squareSlot}</div>
         </div>
+      )}
+
+        </>
       )}
 
       {switchAsk && (
