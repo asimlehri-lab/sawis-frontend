@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { LogoMark, LogoWord } from "./Logo";
 import {
   login,
+  SUBSCRIPTION_ENDED_EVENT,
   refreshAccessToken,
   getMe,
   fetchItems,
@@ -1316,6 +1317,20 @@ export default function App() {
         clearStoredTokens();
       }
     })().finally(() => setRestoringSession(false));
+  }, []);
+
+  // The server says this business's subscription has ended (paused or canceled while someone was signed in):
+  // sign them out and show the message on the sign-in screen.
+  useEffect(() => {
+    const onEnded = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      clearStoredTokens();
+      setMe(null);
+      setAccessToken(null);
+      setError(detail);
+    };
+    window.addEventListener(SUBSCRIPTION_ENDED_EVENT, onEnded);
+    return () => window.removeEventListener(SUBSCRIPTION_ENDED_EVENT, onEnded);
   }, []);
 
   // Polls for a newer deployed frontend build so a long-open tab doesn't

@@ -8,6 +8,39 @@ import { shrinkImage } from "./imageShrink";
 
 export const API_URL = import.meta.env.VITE_API_URL || "https://sawis-backend-1.onrender.com";
 
+// A business we pause or cancel is shut out on its very next request (the server answers 403 with this code).
+// Rather than touch every call in this file, look once at every answer from our own server: if it says the
+// subscription has ended, tell the app, which signs the person out and shows the message on the sign-in screen.
+export const SUBSCRIPTION_ENDED_CODE = "subscription_ended";
+export const SUBSCRIPTION_ENDED_EVENT = "sawis:subscription-ended";
+const SUBSCRIPTION_ENDED_TEXT = "Your subscription has ended. Please contact support at support@sawis.ai.";
+
+const guardWindow = typeof window !== "undefined" ? (window as unknown as { __sawisFetchGuard?: boolean }) : null;
+if (guardWindow && !guardWindow.__sawisFetchGuard) {
+  guardWindow.__sawisFetchGuard = true;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (...args: Parameters<typeof fetch>) => {
+    const res = await realFetch(...args);
+    if (res.status === 403) {
+      const first = args[0];
+      const target = typeof first === "string" ? first : first instanceof URL ? first.href : first.url;
+      if (target.startsWith(API_URL) && !target.includes("/api/auth/token/")) {
+        res
+          .clone()
+          .json()
+          .then((body) => {
+            if (body && body.code === SUBSCRIPTION_ENDED_CODE) {
+              const detail = typeof body.detail === "string" ? body.detail : SUBSCRIPTION_ENDED_TEXT;
+              window.dispatchEvent(new CustomEvent(SUBSCRIPTION_ENDED_EVENT, { detail }));
+            }
+          })
+          .catch(() => {});
+      }
+    }
+    return res;
+  };
+}
+
 // Currency is a per-Location display setting (Settings → Locations) — which
 // symbol/format a location's own prices and reports show, not a live
 // exchange rate. Numbers stay exactly as entered; nothing is converted
@@ -350,6 +383,11 @@ export async function login(email: string, password: string): Promise<TokenPair>
     body: JSON.stringify({ email, password }),
   });
   if (!res.ok) {
+    // A paused or canceled business is told so, in the server's own words, instead of "check your password".
+    const body = await res.json().catch(() => null);
+    if (body && body.code === SUBSCRIPTION_ENDED_CODE && typeof body.detail === "string") {
+      throw new Error(body.detail);
+    }
     throw new Error("Login failed — check your email and password.");
   }
   return res.json();
