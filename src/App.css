@@ -3505,6 +3505,7 @@ button.rp-gcard:hover { border-color: var(--muted); }
 .ltab.on { color: var(--brand); border-bottom-color: var(--brand); }
 .ltab.on svg { opacity: 1; }
 .ltab.all { font-weight: 700; }
+.ltab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--caution); flex: none; }
 .lwhere { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; font-size: 14px; padding: 2px 0 12px; }
 .lwhere svg { color: var(--brand); }
 .lpick { border: 1px dashed var(--border); border-radius: 12px; padding: 22px 18px; text-align: center; color: var(--muted); font-size: 13.5px; }
@@ -4155,3 +4156,32 @@ label.cn-consent input { width: auto; margin: 3px 0 0; padding: 0; flex: none; }
 .pc-times { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
 .pc-time { display: inline-flex; align-items: center; gap: 6px; }
 .pc-time input[type="time"] { border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }
+
+/* Integrations: sales routes per location */
+.pc-live { border-color: var(--good); box-shadow: 0 0 0 1px var(--good) inset; }
+.pc-routes-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.pc-routes-head h2 { margin: 0; font-size: 16px; }
+.pc-routes-head span { color: var(--muted); font-size: 12.5px; }
+.pc-sum { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.pc-stat { flex: 1 1 130px; background: var(--note, var(--bg)); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }
+.pc-stat b { display: block; font-size: 22px; line-height: 1.2; }
+.pc-stat span { color: var(--muted); font-size: 12.5px; }
+.pc-stat.warn b { color: var(--caution); }
+.pc-overview tr.pc-go { cursor: pointer; }
+.pc-overview tr.pc-go:hover td { background: var(--bg); }
+.pc-stub { opacity: 0.96; }
+@media (max-width: 640px) {
+  .pc-overview thead { display: none; }
+  .pc-overview, .pc-overview tbody { display: block; }
+  .pc-overview tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .pc-overview tr:last-child { border-bottom: 0; }
+  .pc-overview td { border: 0; padding: 0; }
+  .pc-overview td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+  .pc-overview td.c-state { grid-column: 2; grid-row: 1; text-align: right; }
+  .pc-overview td.c-route, .pc-overview td.c-last { grid-column: 1 / -1; font-size: 13px; }
+  .pc-overview td.c-go { display: none; }
+}
+.pc-stub .sq-who, .pc-live .sq-who { flex: 1 1 280px; min-width: 0; }
+@media (max-width: 640px) {
+  .pc-overview td[data-label]::before { display: inline; text-transform: none; letter-spacing: 0; font-weight: 400; }
+}

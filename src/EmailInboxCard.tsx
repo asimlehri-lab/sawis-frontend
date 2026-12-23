@@ -15,11 +15,14 @@ interface Props {
   notice: React.ReactNode;
   onActive: (active: boolean) => void;
   onNewAddress: () => void;
+  // A turned-off inbox shows only its head and the switch button until "Show details" is pressed.
+  collapsed?: boolean;
+  onToggle?: () => void;
 }
 
 // Settings > Integrations > Email inbox: the POS emails its daily sales report to a private SAWIS address, and SAWIS
 // loads the attached file. Only Admins see it (same permission as Square and the Connector).
-export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddress }: Props) {
+export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddress, collapsed = false, onToggle }: Props) {
   const [copied, setCopied] = useState(false);
   const [confirmNew, setConfirmNew] = useState(false);
   const h = HEALTH[feed.health];
@@ -37,7 +40,7 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
   };
 
   return (
-    <div className="card sq-card">
+    <div className={`card sq-card${feed.active ? " pc-live" : ""}`}>
       <div className="sq-head">
         <div className="sq-who">
           <span className="sq-logo" aria-hidden="true">✉</span>
@@ -46,7 +49,19 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
             <p className="hint" style={{ margin: "2px 0 0" }}>Your POS emails its daily sales report here. Nothing to install.</p>
           </div>
         </div>
-        <span className={`sq-pill ${h.cls}`}>{h.label}</span>
+        <div className="sq-btns">
+          <span className={`sq-pill ${h.cls}`}>{h.label}</span>
+          {collapsed && (
+            <button
+              type="button"
+              className={otherOn ? "btn-primary small" : "btn-ghost small"}
+              disabled={busy === `active-${feed.id}`}
+              onClick={() => onActive(true)}
+            >
+              {otherOn ? "Switch to this route" : "Turn on"}
+            </button>
+          )}
+        </div>
       </div>
 
       {notice}
@@ -63,6 +78,14 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
         </div>
       )}
 
+      {off && onToggle && (
+        <button type="button" className="btn-ghost small" style={{ marginTop: 8 }} onClick={onToggle}>
+          {collapsed ? "Show details" : "Hide details"}
+        </button>
+      )}
+
+      {!collapsed && (
+        <>
       <div className="sq-sec" style={{ borderTop: 0, marginTop: 8, paddingTop: 0 }}>
         <h3>Your private address ({feed.location_name})</h3>
         <div className="sq-btns" style={off ? { opacity: 0.55 } : undefined}>
@@ -157,6 +180,8 @@ export default function EmailInboxCard({ feed, busy, notice, onActive, onNewAddr
         <b>Only the figures are kept.</b> After the sales are loaded, SAWIS deletes the email and its attachment. A held file is kept
         for 14 days until you check it, then deleted. Files over 10 MB, and anything but CSV or Excel, are ignored.
       </p>
+        </>
+      )}
     </div>
   );
 }

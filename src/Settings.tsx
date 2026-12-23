@@ -261,8 +261,12 @@ export default function Settings({ accessToken, items, recipes, allergens, locat
 
       {show("integrations") && (
         <div hidden={tab !== "integrations"}>
-          <SquarePanel accessToken={accessToken} recipes={recipes} locations={locations} squareReturn={squareReturn} />
-          <PosConnectorPanel accessToken={accessToken} recipes={recipes} locations={locations} />
+          <PosConnectorPanel
+            accessToken={accessToken}
+            recipes={recipes}
+            locations={locations}
+            businessSlot={<SquarePanel accessToken={accessToken} recipes={recipes} locations={locations} squareReturn={squareReturn} />}
+          />
         </div>
       )}
 

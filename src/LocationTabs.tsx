@@ -29,9 +29,11 @@ interface Props {
   value: string;
   onChange: (id: string) => void;
   allowAll?: boolean;
+  // Locations that need a look: shown with a small orange dot on their tab.
+  attention?: string[];
 }
 
-export default function LocationTabs({ locations, value, onChange, allowAll }: Props) {
+export default function LocationTabs({ locations, value, onChange, allowAll, attention }: Props) {
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const first = useRef(true);
 
@@ -96,6 +98,7 @@ export default function LocationTabs({ locations, value, onChange, allowAll }: P
         >
           <Pin />
           {l.name}
+          {attention?.includes(l.id) && <span className="ltab-dot" role="img" aria-label="Needs attention" title="Needs attention" />}
         </button>
       ))}
     </div>
