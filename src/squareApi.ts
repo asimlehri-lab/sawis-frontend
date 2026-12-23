@@ -2,6 +2,7 @@
 // nightly pull of finished days, matching Square items to SAWIS dishes);
 // these helpers just call its /api/integrations/square/ endpoints.
 import { API_URL } from "./api";
+import { NeedsSwitchError } from "./posConnectorApi";
 
 export interface SquareLink {
   id: string;
@@ -12,6 +13,8 @@ export interface SquareLink {
   location_name: string | null;
   start_date: string | null;
   last_day_pulled: string | null;
+  // A location loads its sales from one source at a time: a linked Square location that is turned off pulls nothing.
+  active: boolean;
 }
 
 export interface SquareConnection {
@@ -78,10 +81,14 @@ async function call<T>(
     let msg = fallback;
     try {
       const data = await res.json();
+      if (res.status === 409 && data?.needs_switch && data?.other) {
+        throw new NeedsSwitchError(typeof data.detail === "string" ? data.detail : msg, data.other);
+      }
       const m = data?.detail ?? data?.error ?? (typeof data === "object" ? Object.values(data)[0] : null);
       if (typeof m === "string" && m) msg = m;
       else if (Array.isArray(m) && typeof m[0] === "string") msg = m[0];
-    } catch {
+    } catch (e) {
+      if (e instanceof NeedsSwitchError) throw e;
       /* not JSON — keep the fallback */
     }
     throw new Error(msg);
@@ -108,7 +115,7 @@ export function disconnectSquare(accessToken: string): Promise<void> {
 export function linkSquareLocation(
   accessToken: string,
   linkId: string,
-  patch: { location?: string | null; start_date?: string | null }
+  patch: { location?: string | null; start_date?: string | null; active?: boolean; switch?: boolean }
 ): Promise<SquareConnection> {
   return call(accessToken, "PATCH", `/links/${linkId}/`, patch, "Could not save that change.");
 }

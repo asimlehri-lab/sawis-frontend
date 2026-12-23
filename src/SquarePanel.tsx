@@ -19,6 +19,7 @@ import {
   startSquareConnect,
   syncSquare,
   type SquareConnection,
+  type SquareLink,
   type SquareReturn,
   type SquareStatus,
   type SquareUnmatched,
@@ -31,6 +32,10 @@ interface Props {
   locations: Location[];
   // Set when Square has just sent the person back to the app.
   squareReturn: SquareReturn;
+  // The source that loads this SAWIS location's sales now (a Connector or an email inbox), so linking Square there can ask first.
+  activeAt?: (locationId: string) => { kind: "connector" | "email"; name: string } | null;
+  // Called after a change here, so the page around this panel shows the new state.
+  onChanged?: () => void;
 }
 
 function todayIso(): string {
@@ -62,7 +67,7 @@ function plural(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export default function SquarePanel({ accessToken, recipes, locations, squareReturn }: Props) {
+export default function SquarePanel({ accessToken, recipes, locations, squareReturn, activeAt, onChanged }: Props) {
   const [status, setStatus] = useState<SquareStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [unmatched, setUnmatched] = useState<SquareUnmatched[]>([]);
@@ -71,6 +76,8 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
     squareReturnMessage(squareReturn)
   );
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Linking Square to a restaurant that already loads its sales another way: ask what to do first.
+  const [pendingLink, setPendingLink] = useState<{ linkId: string; locationId: string; squareName: string; other: string } | null>(null);
   // Dish chosen for each unmatched Square item, by item_key.
   const [picks, setPicks] = useState<Record<string, string>>({});
 
@@ -117,6 +124,7 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
     setBusy(key);
     try {
       await fn();
+      onChanged?.();
     } catch (e) {
       setNotice({ kind: "bad", text: e instanceof Error ? e.message : "Something went wrong." });
     } finally {
@@ -166,12 +174,31 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
       await refresh();
     });
 
-  const saveLink = (linkId: string, patch: { location?: string | null; start_date?: string | null }) =>
+  const saveLink = (linkId: string, patch: { location?: string | null; start_date?: string | null; switch?: boolean }) =>
     run(`link-${linkId}`, async () => {
       const conn: SquareConnection = await linkSquareLocation(accessToken, linkId, patch);
       setStatus((s) => (s ? { ...s, connection: conn } : s));
-      setNotice(null);
+      setPendingLink(null);
+      const row = conn.links.find((l) => l.id === linkId);
+      setNotice(
+        patch.location && row && !row.active
+          ? { kind: "ok", text: `Square is linked to ${row.location_name}. It is turned off for now: ${row.location_name} still loads its sales the way it did. Switch to Square from the Integrations page whenever you like.` }
+          : patch.location && patch.switch && row
+            ? { kind: "ok", text: `${row.location_name} now loads its sales from Square. The other source is turned off; nothing was deleted.` }
+            : null,
+      );
     });
+
+  // Choosing a SAWIS location for a Square location. If that restaurant already loads another way, ask first.
+  const chooseLocation = (l: SquareLink, locationId: string) => {
+    const other = locationId ? activeAt?.(locationId) : null;
+    if (other && locationId !== l.location) {
+      setPendingLink({ linkId: l.id, locationId, squareName: l.name, other: other.kind === "email" ? "the email inbox" : "the SAWIS Connector" });
+      return;
+    }
+    setPendingLink(null);
+    saveLink(l.id, { location: locationId || null });
+  };
 
   const saveHour = (hour: number) =>
     run("hour", async () => {
@@ -382,7 +409,7 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
                       <select
                         value={l.location ?? ""}
                         disabled={busy === `link-${l.id}`}
-                        onChange={(e) => saveLink(l.id, { location: e.target.value || null })}
+                        onChange={(e) => chooseLocation(l, e.target.value)}
                         aria-label={`SAWIS location for ${l.name}`}
                       >
                         <option value="">Not linked</option>
@@ -390,6 +417,7 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
                           <option key={loc.id} value={loc.id}>{loc.name}</option>
                         ))}
                       </select>
+                      {l.location && !l.active && <div className="lnote" style={{ margin: "4px 0 0" }}>Turned off: another source loads this restaurant.</div>}
                     </td>
                     <td data-label="Start from">
                       <input
@@ -407,6 +435,26 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {pendingLink && (
+          <div className="sq-notice" role="alert" style={{ marginTop: 12 }}>
+            <b>{locations.find((x) => x.id === pendingLink.locationId)?.name ?? "This restaurant"} loads its sales from {pendingLink.other} now.</b>{" "}
+            Only one source can be on at a time, so nothing is counted twice. Choose what happens:
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <button type="button" className="btn-primary small" disabled={busy === `link-${pendingLink.linkId}`}
+                onClick={() => saveLink(pendingLink.linkId, { location: pendingLink.locationId })}>
+                Link, keep {pendingLink.other === "the email inbox" ? "the inbox" : "the Connector"} on
+              </button>
+              <button type="button" className="btn-ghost small" disabled={busy === `link-${pendingLink.linkId}`}
+                onClick={() => saveLink(pendingLink.linkId, { location: pendingLink.locationId, switch: true })}>
+                Link and switch to Square
+              </button>
+              <button type="button" className="btn-ghost small" onClick={() => setPendingLink(null)}>Cancel</button>
+            </div>
+            <p className="lnote" style={{ margin: "8px 0 0" }}>
+              “Keep” links Square turned off. “Switch” turns {pendingLink.other} off; its history is kept either way.
+            </p>
           </div>
         )}
         <p className="lnote">The first sync goes back 7 days. Pick an earlier start date to bring in up to 92 days.</p>

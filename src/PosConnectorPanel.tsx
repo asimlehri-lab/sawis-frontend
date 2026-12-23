@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { Location, Recipe } from "./api";
 import { defaultCurrency, formatMoney } from "./api";
 import EmailInboxCard from "./EmailInboxCard";
 import LocationTabs from "./LocationTabs";
 import { ALL_LOCATIONS } from "./locationScope";
-import { fetchSquareStatus, fmtSquareDate, type SquareStatus } from "./squareApi";
+import { fetchSquareStatus, fmtSquareDate, linkSquareLocation, type SquareLink, type SquareStatus } from "./squareApi";
 import SalesLayoutCheck from "./SalesLayoutCheck";
 import SearchSelect from "./SearchSelect";
 import SidePanel from "./SidePanel";
@@ -58,7 +58,7 @@ const HEALTH: Record<PosHealth, { label: string; cls: string }> = {
   off: { label: "Turned off", cls: "test" },
 };
 
-const ROUTE_NAME = { connector: "SAWIS Connector", email: "email inbox" } as const;
+const ROUTE_NAME = { connector: "SAWIS Connector", email: "email inbox", square: "Square" } as const;
 
 function sameTimes(a: string[], b: string[]) {
   return a.length === b.length && a.every((t, i) => t === b[i]);
@@ -103,7 +103,16 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   // Items the person marked "Not a dish" by tapping a suggestion (they still press the button to save it).
   const [notDishMarks, setNotDishMarks] = useState<Record<string, boolean>>({});
   // Turning a route on would turn the other one off: ask first.
-  const [switchAsk, setSwitchAsk] = useState<{ feed: PosFeed; other: { id: string; kind: "connector" | "email"; name: string } } | null>(null);
+  // (the target is a Connector, an email inbox or a linked Square location)
+  const [switchAsk, setSwitchAsk] = useState<{
+    target: "connector" | "email" | "square";
+    locName: string;
+    other: { id: string; kind: "connector" | "email" | "square"; name: string };
+    feed?: PosFeed;
+    link?: SquareLink;
+  } | null>(null);
+  // Bumped when Square is changed from this page, so the Square panel reloads what it shows.
+  const [squareVersion, setSquareVersion] = useState(0);
   const [aiBusy, setAiBusy] = useState(false);
   const aiAsked = useRef<Set<string>>(new Set());
 
@@ -269,7 +278,31 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
       } catch (e) {
         if (e instanceof NeedsSwitchError) {
           setPanel(null);
-          setSwitchAsk({ feed, other: e.other });
+          setSwitchAsk({ target: feed.kind === "email" ? "email" : "connector", locName: feed.location_name ?? "this location", other: e.other, feed });
+          return;
+        }
+        throw e;
+      }
+      await refresh();
+    });
+
+  // Turn a linked Square location on or off. Turning it on while another source is on asks first (the server says 409).
+  const setSquareActive = (loc: Location, link: SquareLink, active: boolean, switchOthers = false) =>
+    run(`square-active-${link.id}`, async () => {
+      try {
+        await linkSquareLocation(accessToken, link.id, switchOthers ? { active, switch: true } : { active });
+        setSwitchAsk(null);
+        setNotice({
+          kind: "ok",
+          text: active
+            ? `${loc.name} now loads its sales from Square. Nothing was deleted: you can switch back at any time.`
+            : "Square is off for this restaurant. Nothing is pulled until you turn it on.",
+        });
+        setSquareVersion((v) => v + 1);
+      } catch (e) {
+        if (e instanceof NeedsSwitchError) {
+          setPanel(null);
+          setSwitchAsk({ target: "square", locName: loc.name, other: e.other, link });
           return;
         }
         throw e;
@@ -542,11 +575,11 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
               ) : (
                 <button
                   type="button"
-                  className={feed.other_route?.active ? "btn-primary small" : "btn-ghost small"}
+                  className={feed.other_route?.active || (feed.location && squareLink(feed.location)) ? "btn-primary small" : "btn-ghost small"}
                   onClick={() => setActive(feed, true)}
                   disabled={busy === `active-${feed.id}`}
                 >
-                  {feed.other_route?.active ? "Switch to this route" : "Turn on"}
+                  {feed.other_route?.active || (feed.location && squareLink(feed.location)) ? "Switch to this route" : "Turn on"}
                 </button>
               )}
             </>
@@ -606,7 +639,16 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
   const many = locations.length > 1;
   const curTab = many ? (locations.some((l) => l.id === tab) ? tab : ALL_LOCATIONS) : (locations[0]?.id ?? "");
 
-  const squareLink = (locId: string) => square?.connection?.links.find((l) => l.location === locId) ?? null;
+  // The Square location linked to this restaurant (on or off), and whether it is the one loading sales.
+  const squareAny = (locId: string) => square?.connection?.links.find((l) => l.location === locId) ?? null;
+  const squareLink = (locId: string) => {
+    const l = squareAny(locId);
+    return l && l.active ? l : null;
+  };
+  const activeAt = (locId: string) => {
+    const f = status.feeds.find((x) => x.location === locId && x.active);
+    return f ? { kind: (f.kind === "email" ? "email" : "connector") as "connector" | "email", name: f.name } : null;
+  };
   const squareNeedsAttention = square?.connection?.status === "needs_reconnect";
   const feedsAt = (locId: string) => status.feeds.filter((f) => f.location === locId);
 
@@ -616,10 +658,11 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
     const on = feeds.filter((f) => f.active);
     const link = squareLink(locId);
     const sq = !!square?.connection && !!link;
+    const sqOff = !!squareAny(locId) && !link;
     const names = [...on.map((f) => (f.kind === "email" ? "Email inbox" : "SAWIS Connector")), ...(sq ? ["Square"] : [])];
     const attention = on.some((f) => f.health === "attention") || (sq && squareNeedsAttention);
     const waiting = on.length > 0 && on.every((f) => f.health === "waiting") && !sq;
-    const anySetUp = feeds.length > 0 || sq;
+    const anySetUp = feeds.length > 0 || sq || sqOff;
     const last = on.find((f) => f.last_file_at)
       ? `Last file ${fmtPosWhen(on.find((f) => f.last_file_at)!.last_file_at)}`
       : sq && link
@@ -849,6 +892,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
     const connector = feeds.find((f) => f.kind !== "email");
     const inbox = status.inbox_available ? feeds.find((f) => f.kind === "email") : undefined;
     const link = squareLink(loc.id);
+    const offLink = squareAny(loc.id) && !link ? squareAny(loc.id) : null;
     const squareOn = !!square?.connection && !!link;
     const cards: ReactNode[] = [];
     if (connector?.active) cards.push(connectorCard(connector, loc));
@@ -867,7 +911,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
           </button>),
       );
     } else if (!connector.active) {
-      const otherOn = !!connector.other_route?.active;
+      const otherOn = !!connector.other_route?.active || squareOn;
       rows.push(
         row("connector", "▣", "SAWIS Connector", "Turned off. Its key and file history are kept.", { label: "Turned off", cls: "test" },
           <>
@@ -887,7 +931,7 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
             </button>),
         );
       } else if (!inbox.active) {
-        const otherOn = !!inbox.other_route?.active;
+        const otherOn = !!inbox.other_route?.active || squareOn;
         rows.push(
           row("email", "✉", "Email inbox", "Turned off. The address and file history are kept.", { label: "Turned off", cls: "test" },
             <>
@@ -900,7 +944,18 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
       }
     }
     if (square && !squareOn) {
-      if (!square.connection) {
+      if (offLink) {
+        const otherOn = anyOn;
+        rows.push(
+          row("square", "■", "Square", `Linked to ${loc.name} (Square location “${offLink.name}”). Turned off for now.`, { label: "Turned off", cls: "test" },
+            <>
+              <button type="button" className="btn-ghost small" onClick={openSquare}>Details</button>
+              <button type="button" className="btn-primary small" onClick={() => setSquareActive(loc, offLink, true)} disabled={busy === `square-active-${offLink.id}`}>
+                {otherOn ? "Switch to this" : "Turn on"}
+              </button>
+            </>),
+        );
+      } else if (!square.connection) {
         rows.push(
           row("square", "■", "Square", "Pull each day's sales from your Square account.", { label: "Not connected", cls: "test" },
             <button type="button" className="btn-primary small" onClick={openSquare}>Connect</button>),
@@ -914,8 +969,27 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
       }
     }
     const fold = rows.length > 4 && !showAllRows;
+    // Two or more sources turned on at one restaurant (set up before the one-source rule): ask which one stays on.
+    const onNames: { key: string; name: string; keep: () => void }[] = [];
+    if (connector?.active) onNames.push({ key: "connector", name: "the Connector", keep: () => setActive(connector, true, true) });
+    if (inbox?.active) onNames.push({ key: "email", name: "the email inbox", keep: () => setActive(inbox, true, true) });
+    if (squareOn && link) onNames.push({ key: "square", name: "Square", keep: () => setSquareActive(loc, link, true, true) });
+    const tidy = onNames.length > 1 && (
+      <div className="pc-tidy" role="alert">
+        <b>{loc.name} has {onNames.length === 2 ? "two sources" : "several sources"} turned on: {onNames.map((n) => n.name).join(" and ")}.</b>{" "}
+        Only one should load sales, or the same day can be split between them. Choose the one to keep on. The others are turned off, and nothing is deleted.
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          {onNames.map((n) => (
+            <button key={n.key} type="button" className="btn-primary small" onClick={n.keep} disabled={busy !== null}>
+              Keep {n.name}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
     return (
       <>
+        {tidy}
         {noticeEl}
         <div className="pc-routes-head" style={{ marginTop: noticeEl ? 12 : 0 }}>
           <h2>Loads sales from</h2>
@@ -1210,33 +1284,43 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, squ
           subtitle="Connected once for the whole business. Which Square location feeds which restaurant is set in here too."
           onClose={() => setPanel(null)}
         >
-          {squareSlot}
+          {isValidElement(squareSlot)
+            ? cloneElement(squareSlot as ReactElement<Record<string, unknown>>, { key: squareVersion, activeAt, onChanged: refresh })
+            : squareSlot}
         </SidePanel>
       )}
 
-      {switchAsk && (
-        <div className="modal-backdrop" onClick={() => busy === null && setSwitchAsk(null)}>
-          <div className="modal" role="dialog" aria-modal="true" aria-label="Switch sales route" onClick={(e) => e.stopPropagation()}>
-            <h2>
-              {switchAsk.feed.kind === "email"
-                ? `Use the email inbox for ${switchAsk.feed.location_name ?? "this location"} instead of the Connector?`
-                : `Use the Connector for ${switchAsk.feed.location_name ?? "this location"} instead of the email inbox?`}
-            </h2>
-            <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-              {switchAsk.feed.kind === "email"
-                ? `${switchAsk.feed.location_name ?? "This location"} is loading its sales through the SAWIS Connector right now. SAWIS will turn that off and start reading the files emailed to the inbox.`
-                : `${switchAsk.feed.location_name ?? "This location"} is loading its sales from the email inbox right now. SAWIS will turn that off and start reading what the Connector sends.`}{" "}
-              Nothing is deleted, and you can switch back at any time.
-            </p>
-            <div className="modal-actions">
-              <button type="button" className="btn-ghost" onClick={() => setSwitchAsk(null)} disabled={busy !== null}>Cancel</button>
-              <button type="button" className="btn-primary" onClick={() => setActive(switchAsk.feed, true, true)} disabled={busy !== null}>
-                {switchAsk.feed.kind === "email" ? "Turn off the Connector and use the inbox" : "Turn off the inbox and use the Connector"}
-              </button>
+      {switchAsk && (() => {
+        const what = (k: "connector" | "email" | "square") => (k === "square" ? "Square" : k === "email" ? "the email inbox" : "the SAWIS Connector");
+        const go = () =>
+          switchAsk.target === "square" && switchAsk.link
+            ? setSquareActive(locations.find((l) => l.name === switchAsk.locName) ?? ({ name: switchAsk.locName } as Location), switchAsk.link, true, true)
+            : switchAsk.feed && setActive(switchAsk.feed, true, true);
+        return (
+          <div className="modal-backdrop" onClick={() => busy === null && setSwitchAsk(null)}>
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Switch sales source" onClick={(e) => e.stopPropagation()}>
+              <h2>Switch {switchAsk.locName} to {what(switchAsk.target)}?</h2>
+              <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+                {switchAsk.locName} loads its sales from {what(switchAsk.other.kind)} now.
+              </p>
+              <ul className="muted" style={{ fontSize: 13, paddingLeft: 18, margin: "0 0 10px" }}>
+                <li>{what(switchAsk.other.kind) === "Square" ? "Square" : what(switchAsk.other.kind).replace(/^the /, "The ")} is turned off. Its history is kept.</li>
+                {switchAsk.target === "square" && (
+                  <li>Square starts pulling sales from the start date you set for it.</li>
+                )}
+                <li>Days that already have sales are left as they are, so nothing is counted twice.</li>
+              </ul>
+              <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>You can switch back at any time.</p>
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={() => setSwitchAsk(null)} disabled={busy !== null}>Cancel</button>
+                <button type="button" className="btn-primary" onClick={go} disabled={busy !== null}>
+                  Switch to {what(switchAsk.target) === "Square" ? "Square" : what(switchAsk.target).replace(/^the /, "the ")}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }

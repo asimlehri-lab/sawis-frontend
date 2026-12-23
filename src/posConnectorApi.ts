@@ -129,8 +129,8 @@ export class NoAccessError extends Error {
 
 // Thrown when turning a route on would turn another one off: the person has to say yes first.
 export class NeedsSwitchError extends Error {
-  other: { id: string; kind: "connector" | "email"; name: string };
-  constructor(message: string, other: { id: string; kind: "connector" | "email"; name: string }) {
+  other: { id: string; kind: "connector" | "email" | "square"; name: string };
+  constructor(message: string, other: { id: string; kind: "connector" | "email" | "square"; name: string }) {
     super(message);
     this.other = other;
   }
