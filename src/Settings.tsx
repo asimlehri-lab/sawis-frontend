@@ -265,7 +265,8 @@ export default function Settings({ accessToken, items, recipes, allergens, locat
             accessToken={accessToken}
             recipes={recipes}
             locations={locations}
-            businessSlot={<SquarePanel accessToken={accessToken} recipes={recipes} locations={locations} squareReturn={squareReturn} />}
+            squareSlot={<SquarePanel accessToken={accessToken} recipes={recipes} locations={locations} squareReturn={squareReturn} />}
+            squareOpenFirst={squareReturn !== null}
           />
         </div>
       )}

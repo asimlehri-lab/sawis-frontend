@@ -414,7 +414,7 @@ export default function SquarePanel({ accessToken, recipes, locations, squareRet
 
       <div className="sq-sec">
         <h3>
-          Items to match
+          Square items to match
           {unmatched.length > 0 && <span className="sq-count">{unmatched.length}</span>}
         </h3>
         {unmatched.length === 0 ? (

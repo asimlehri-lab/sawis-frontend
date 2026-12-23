@@ -38,8 +38,10 @@ interface Props {
   accessToken: string;
   recipes: Recipe[];
   locations: Location[];
-  // Things that belong to the whole business (the Square account) shown under "For the whole business".
-  businessSlot?: ReactNode;
+  // The Square account card (it belongs to the whole business). It sits under "For the whole business", closed to one line
+  // until opened; open straight away when the person has just come back from connecting Square.
+  squareSlot?: ReactNode;
+  squareOpenFirst?: boolean;
 }
 
 const LOAD_ERROR = "Could not load the SAWIS Connector. Check your internet and try again.";
@@ -72,7 +74,7 @@ async function load(accessToken: string) {
 
 // Settings > Integrations > SAWIS Connector. Admins only (same permission as Square): for anyone else the
 // server says no and this panel draws nothing.
-export default function PosConnectorPanel({ accessToken, recipes, locations, businessSlot }: Props) {
+export default function PosConnectorPanel({ accessToken, recipes, locations, squareSlot, squareOpenFirst = false }: Props) {
   const [status, setStatus] = useState<PosStatus | null>(null);
   const [unmatched, setUnmatched] = useState<PosUnmatched[]>([]);
   const [layouts, setLayouts] = useState<PosLayout[]>([]);
@@ -87,6 +89,12 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, bus
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
   const [square, setSquare] = useState<SquareStatus | null>(null);
   const [tab, setTab] = useState<string>(ALL_LOCATIONS);
+  const [squareOpen, setSquareOpen] = useState(squareOpenFirst);
+  const squareRef = useRef<HTMLDivElement | null>(null);
+  const openSquare = () => {
+    setSquareOpen(true);
+    window.setTimeout(() => squareRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
   // Turned-off routes show only their head; this holds the ones the person opened.
   const [openFeeds, setOpenFeeds] = useState<Record<string, boolean>>({});
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -775,17 +783,19 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, bus
         </div>
         {connected && link ? (
           <div className={`sq-notice ${squareNeedsAttention ? "bad" : "ok"}`}>
-            Square location {link.name} feeds {loc.name}. Pulled up to {fmtSquareDate(link.last_day_pulled)}. The Square account and
-            this link are managed under &ldquo;For the whole business&rdquo; below.
+            Square location {link.name} feeds {loc.name}. Pulled up to {fmtSquareDate(link.last_day_pulled)}.{" "}
+            <button type="button" className="btn-ghost small" onClick={openSquare}>Square settings</button>
           </div>
         ) : connected ? (
           <p className="lnote" style={{ marginTop: 8 }}>
             Square is connected for the business. To use it here, link one of its Square locations to {loc.name} in the Square
-            account below.
+            settings.{" "}
+            <button type="button" className="btn-ghost small" onClick={openSquare}>Open Square settings</button>
           </p>
         ) : (
           <p className="lnote" style={{ marginTop: 8 }}>
-            Connect your Square account once for the whole business (below), then link its locations to your restaurants.
+            Connect your Square account once for the whole business, then link its locations to your restaurants.{" "}
+            <button type="button" className="btn-ghost small" onClick={openSquare}>Open Square settings</button>
           </p>
         )}
       </div>
@@ -1013,7 +1023,36 @@ export default function PosConnectorPanel({ accessToken, recipes, locations, bus
         </>
       )}
 
-      {businessSlot && <div style={{ marginTop: unmatched.length > 0 ? 20 : 0 }}>{businessSlot}</div>}
+      {squareSlot && (
+        <div ref={squareRef} style={{ marginTop: unmatched.length > 0 ? 20 : 0 }}>
+          <div className="card sq-card">
+            <div className="sq-head">
+              <div className="sq-who">
+                <span className="sq-logo" aria-hidden="true">■</span>
+                <div>
+                  <h2 style={{ margin: 0 }}>Square account{square?.connection ? ` · ${square.connection.merchant_name}` : ""}</h2>
+                  <p className="hint" style={{ margin: "2px 0 0" }}>
+                    Connected once for the whole business. Which Square location feeds which restaurant is set in here too.
+                  </p>
+                </div>
+              </div>
+              <div className="sq-btns">
+                {square?.connection ? (
+                  <span className={`sq-pill ${square.connection.status === "needs_reconnect" ? "warn" : "good"}`}>
+                    {square.connection.status === "needs_reconnect" ? "Needs reconnecting" : "Connected"}
+                  </span>
+                ) : (
+                  square && <span className="sq-pill test">Not connected</span>
+                )}
+                <button type="button" className="btn-ghost small" aria-expanded={squareOpen} onClick={() => setSquareOpen((o) => !o)}>
+                  {squareOpen ? "Hide settings" : "Show settings"}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div hidden={!squareOpen} style={{ marginTop: 16 }}>{squareSlot}</div>
+        </div>
+      )}
 
       {switchAsk && (
         <div className="modal-backdrop" onClick={() => busy === null && setSwitchAsk(null)}>
